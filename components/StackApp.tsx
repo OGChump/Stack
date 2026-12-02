@@ -6687,9 +6687,9 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
               <div className="absolute inset-0 bg-gradient-to-r from-black/72 via-black/38 to-transparent pointer-events-none" />
               <div className="relative p-4 sm:p-6 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5">
                 <div className="min-w-0">
-                  <div className="stack-section-kicker">Personal media tracker</div>
+                  <div className="stack-section-kicker">Media tracker</div>
                   <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.025em] mt-1">Stack</h1>
-                  <p className="text-sm text-neutral-300/80 mt-1">Your movies, shows, anime, manga, books, and games in one place.</p>
+                  <p className="text-sm text-neutral-300/80 mt-1">Your movies, shows, anime, manga, books, and games</p>
 
                   <div className="flex flex-wrap gap-2 mt-4">
                     <span className="px-3 py-1.5 rounded-xl bg-black/25 border border-white/10 text-xs text-neutral-200">{items.length} items</span>
@@ -7023,7 +7023,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
               <Panel
                 title="Details"
-                right={<span className="text-xs text-neutral-500">Less clutter by default</span>}
+                right={<span className="text-xs text-neutral-500"></span>}
               >
                 <details className="rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
                   <summary className="cursor-pointer select-none text-xs text-neutral-300">
@@ -7097,7 +7097,6 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                   </div>
                   <div className="text-sm text-neutral-200/70 mt-1">
                     Auto-fill: Movie/TV (TMDB) • Game (IGDB) • Anime/Manga (AniList).
-                    Everything else manual.
                   </div>
                 </div>
 
@@ -7471,7 +7470,6 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                         })}
                       </div>
                       <div className="text-[11px] text-neutral-500">
-                        This saves with the item in your existing media JSON.
                       </div>
                     </div>
                   ) : null}
@@ -8037,8 +8035,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                         </div>
 
                         <div className="text-xs text-neutral-500 mt-4">
-                          Comparisons respect that friend&apos;s privacy settings and
-                          only use media you are allowed to see.
+                          Comparisons only use media you are allowed to see.
                         </div>
                       </Panel>
                     </div>
@@ -8061,8 +8058,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                           </h2>
 
                           <p className="text-sm text-neutral-400 mt-2 max-w-xl">
-                            Find people, keep up with their Stack, and discover
-                            what you have in common.
+                            Find friends info here
                           </p>
                         </div>
 
@@ -8637,7 +8633,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                 <div>
                   <div className="text-lg font-semibold text-neutral-200">Activity Feed</div>
                   <div className="text-sm text-neutral-500">
-                    Latest activity from you and any friends your current RLS rules allow you to view.
+                    Latest activity from you and any friends
                   </div>
                 </div>
 
@@ -8691,7 +8687,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
               <div className="text-center sm:text-left">
                 <div className="text-lg font-semibold text-neutral-200">Discover</div>
                 <div className="text-sm text-neutral-500">
-                  Browse movies and TV by genre, then add anything directly to Planned.
+                  Find movies and TV by genre
                 </div>
               </div>
 
@@ -8775,7 +8771,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
               <div className="text-center sm:text-left">
                 <div className="text-lg font-semibold text-neutral-200">Suggestions / Problems</div>
                 <div className="text-sm text-neutral-500">
-                  Save feedback the moment you notice it. This uses your existing media_items.data JSON.
+                  Send feedback
                 </div>
               </div>
 
@@ -8915,10 +8911,10 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-black/65 via-black/35 to-transparent pointer-events-none" />
                 <div className="relative p-5 sm:p-8">
-                  <div className="stack-section-kicker">Personal control center</div>
+                  <div className="stack-section-kicker">Control center</div>
                   <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight text-neutral-50 mt-1">Settings</h2>
                   <p className="text-sm text-neutral-300/80 mt-2 max-w-2xl">
-                    Personalize how Stack looks and behaves without changing the production database schema.
+                    Personalize
                   </p>
                 </div>
               </div>
@@ -8958,20 +8954,20 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                       <div className="text-[10px] uppercase tracking-[0.16em] text-emerald-300/70">Verified Stack session</div>
                       <div className="text-sm text-neutral-200 mt-1 break-all">{authEmail || "Authenticated user"}</div>
                       {userId ? <div className="text-[10px] text-neutral-600 mt-1 break-all">User ID: {userId}</div> : null}
-                      <div className="text-[11px] text-neutral-500 mt-2">If this is not your account, log out immediately before making changes.</div>
+                      <div className="text-[11px] text-neutral-500 mt-2">If this is not your account, log out immediately</div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <Text
                         label="Display name"
                         value={settings.displayName ?? ""}
                         onChange={(v) => updateSettings({ displayName: v })}
-                        helper="Used across your Stack profile and activity feed."
+                        helper="Used across your Stack profile and activity feed"
                       />
                       <Text
                         label="Custom ID tag"
                         value={settings.usernameTag ?? ""}
                         onChange={(v) => updateSettings({ usernameTag: v })}
-                        helper="A Stack display tag. It does not rename profiles.username in Supabase."
+                        helper="A display tag."
                       />
                     </div>
 
@@ -9089,7 +9085,6 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                           ]}
                         />
                         <div className="text-[11px] text-neutral-500">
-                          Glass surfaces are now the standard Stack finish for a cleaner, more consistent look.
                         </div>
                       </div>
 
@@ -9129,7 +9124,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                       <Toggle label="Tags" checked={settings.showListTags !== false} onChange={(v) => updateSettings({ showListTags: v })} />
                     </div>
                     <div className="text-[11px] text-neutral-500 mt-3">
-                      These are display preferences only. Hidden information stays saved in your Stack.
+                      These are display preferences only
                     </div>
                   </Panel>
                 </div>
@@ -9217,7 +9212,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                         )}
                       </div>
                     ) : (
-                      <div className="text-xs text-neutral-500 mt-3">Open this to see your Stack the way a friend would see it.</div>
+                      <div className="text-xs text-neutral-500 mt-3">Friends view</div>
                     )}
                   </Panel>
                 </div>
@@ -9239,7 +9234,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                         ]}
                       />
                       <div className="text-[11px] text-neutral-500 mt-3">
-                        Ratings are still saved as 0–10 internally. Current display: {ratingFormatLabel(settings.ratingFormat)}.
+                        Ratings are saved as 0–10 internally. Current display: {ratingFormatLabel(settings.ratingFormat)}.
                       </div>
                     </div>
 
@@ -9541,7 +9536,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             </div>
           ) : null}
 
-          <footer className="pt-6 text-xs text-neutral-500">Stack • Saves to Supabase + local backup</footer>
+          <footer className="pt-6 text-xs text-neutral-500">Save</footer>
         </div>
 
         {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" && mobileFiltersOpen ? (
@@ -11916,7 +11911,7 @@ function LibraryImportPanel({
         }
       >
         <div className="rounded-2xl border border-emerald-400/15 bg-emerald-400/[0.05] px-4 py-3 text-xs text-neutral-300">
-          Imports never replace your full Stack library. Existing matches are skipped by default, and nothing is added until you review the preview and press Import selected. Smart Paste month entries use the first day of that month (for example, January 2025 becomes January 1, 2025). MAL keeps its real finish date when present; only a one-episode/chapter completed title may conservatively use its MAL start date as an estimate. Other truly unknown completed MAL dates use 0/0/0000.
+          Imports do not replace your library. Existing matches are skipped by default, and nothing is added until you review the preview and press Import selected.
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mt-4">
@@ -11924,7 +11919,7 @@ function LibraryImportPanel({
             <div>
               <div className="text-sm font-medium text-neutral-100">Smart Paste</div>
               <div className="text-[11px] text-neutral-500 mt-1">
-                Paste month/category lists like your January–December tracker. Stack uses the first day of each detected month, so January 2025 becomes January 1, 2025.
+                Paste month/category lists like your January–December tracker. Stack will use the first day of each detected month, so January 2025 becomes January 1, 2025.
               </div>
             </div>
 
@@ -11961,7 +11956,6 @@ function LibraryImportPanel({
             <div>
               <div className="text-sm font-medium text-neutral-100">MyAnimeList</div>
               <div className="text-[11px] text-neutral-500 mt-1">
-                Accepts MAL anime and manga exports as .xml or .xml.gz/.gz. Scores, status, progress, dates, tags, and rewatches are preserved; AniList matching automatically adds covers and metadata when available.
               </div>
             </div>
 
@@ -11995,7 +11989,6 @@ function LibraryImportPanel({
             </button>
 
             <div className="text-[11px] text-neutral-600">
-              Stack reads the file in your browser. It does not need your MyAnimeList password. MAL cover lookups are batched by exact MAL ID to avoid provider rate-limit gaps.
             </div>
           </div>
 
@@ -12003,7 +11996,6 @@ function LibraryImportPanel({
             <div>
               <div className="text-sm font-medium text-neutral-100">Letterboxd</div>
               <div className="text-[11px] text-neutral-500 mt-1">
-                Accepts the Letterboxd account-export ZIP directly, or loose CSV files such as diary.csv, ratings.csv, watched.csv, and watchlist.csv. TMDB matching automatically adds posters and metadata when available.
               </div>
             </div>
 
@@ -12024,7 +12016,6 @@ function LibraryImportPanel({
             </label>
 
             <div className="text-[11px] text-neutral-600">
-              Ratings are converted to Stack&apos;s 0–10 scale. Diary dates, rewatches, tags, reviews, posters, and metadata are merged when available.
             </div>
           </div>
         </div>
@@ -12039,7 +12030,7 @@ function LibraryImportPanel({
             <div>
               <div className="text-sm font-medium text-neutral-100">Export Stack JSON</div>
               <div className="text-[11px] text-neutral-500 mt-1">
-                Downloads the exact restorable Stack account payload: library entries, provider IDs, artwork URLs, ratings, notes, dates, progress, rewatches, privacy/favorites, settings, feedback, and preserved future-compatible JSON fields.
+                JSON file
               </div>
             </div>
             <button
@@ -12059,7 +12050,7 @@ function LibraryImportPanel({
             <div>
               <div className="text-sm font-medium text-neutral-100">Restore Stack JSON</div>
               <div className="text-[11px] text-neutral-500 mt-1">
-                Selecting a file only loads a preview. Nothing changes until you explicitly press Restore backup. Restore is restricted to the same Stack user UUID stored in the backup.
+                Loads JSON File into the website
               </div>
             </div>
             <label className="block rounded-xl border border-dashed border-white/15 bg-white/[0.025] p-3 hover:bg-white/[0.045] cursor-pointer">
