@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
+import { tmdbSearch, tmdbDetails, tmdbRecommendations, tmdbDiscoverRandom, tmdbTrending, tmdbGenreList, tmdbDiscoverByGenres } from "@/lib/stackCatalog";
 import {normTitle, similarityScore, topTags} from "@/lib/stackMatching";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -165,24 +166,6 @@ function timelineDateForItem(item: MediaItem) {
 
   return String(item.dateFinished ?? item.createdAt ?? "");
 }
-
-type TmdbSearchResult = {
-  results?: Array<{ id: number; title?: string; name?: string; release_date?: string; first_air_date?: string }>;
-};
-
-type TmdbGenre = { name: string };
-
-type TmdbDetailsResult = {
-  poster_path?: string | null;
-  runtime?: number | null;
-  episode_run_time?: number[] | null;
-  genres?: TmdbGenre[] | null;
-  number_of_episodes?: number | null;
-};
-
-type TmdbRecommendationsResult = {
-  results?: Array<{ id: number; title?: string; name?: string }>;
-};
 
 type IgdbSearchResponse = {
   results: Array<{ id: number; name: string; coverUrl?: string; genres?: string[] }>;
@@ -1260,44 +1243,6 @@ function getMovieProgressDefaults(item: MediaItem) {
 
 /* ================= TMDB ================= */
 
-async function tmdbSearch(title: string, type: "movie" | "tv"): Promise<TmdbSearchResult> {
-  const key = process.env.NEXT_PUBLIC_TMDB_KEY;
-  if (!key) throw new Error("Missing TMDB key (NEXT_PUBLIC_TMDB_KEY).");
-
-  const url = new URL(`https://api.themoviedb.org/3/search/${type}`);
-  url.searchParams.set("api_key", key);
-  url.searchParams.set("query", title);
-  url.searchParams.set("include_adult", "false");
-
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`TMDB search failed (${res.status}).`);
-  return (await res.json()) as TmdbSearchResult;
-}
-
-async function tmdbDetails(id: number, type: "movie" | "tv"): Promise<TmdbDetailsResult> {
-  const key = process.env.NEXT_PUBLIC_TMDB_KEY;
-  if (!key) throw new Error("Missing TMDB key (NEXT_PUBLIC_TMDB_KEY).");
-
-  const url = new URL(`https://api.themoviedb.org/3/${type}/${id}`);
-  url.searchParams.set("api_key", key);
-
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`TMDB details failed (${res.status}).`);
-  return (await res.json()) as TmdbDetailsResult;
-}
-
-async function tmdbRecommendations(id: number, type: "movie" | "tv"): Promise<TmdbRecommendationsResult> {
-  const key = process.env.NEXT_PUBLIC_TMDB_KEY;
-  if (!key) throw new Error("Missing TMDB key (NEXT_PUBLIC_TMDB_KEY).");
-
-  const url = new URL(`https://api.themoviedb.org/3/${type}/${id}/recommendations`);
-  url.searchParams.set("api_key", key);
-
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`TMDB recommendations failed (${res.status}).`);
-  return (await res.json()) as TmdbRecommendationsResult;
-}
-
 /* ================= ANILIST GRAPHQL (for progress totals) ================= */
 
 async function anilistDetails(
@@ -1362,48 +1307,6 @@ async function anilistDetails(
 
 /* ================= RECOMMENDER HELPERS (TMDB) ================= */
 
-type TmdbDiscoverResult = {
-  results?: Array<{
-    id: number;
-    title?: string;
-    name?: string;
-    poster_path?: string | null;
-    overview?: string;
-    release_date?: string;
-    first_air_date?: string;
-    genre_ids?: number[];
-  }>;
-  total_pages?: number;
-};
-
-async function tmdbDiscoverRandom(type: "movie" | "tv") {
-  const key = process.env.NEXT_PUBLIC_TMDB_KEY;
-  if (!key) throw new Error("Missing TMDB key (NEXT_PUBLIC_TMDB_KEY).");
-
-  const page = 1 + Math.floor(Math.random() * 500);
-
-  const url = new URL(`https://api.themoviedb.org/3/discover/${type}`);
-  url.searchParams.set("api_key", key);
-  url.searchParams.set("include_adult", "false");
-  url.searchParams.set("page", String(page));
-  url.searchParams.set("sort_by", "popularity.desc");
-
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`TMDB discover failed (${res.status}).`);
-  const json = (await res.json()) as TmdbDiscoverResult;
-
-  const list = (json.results ?? []).filter((x) => x && x.id);
-  if (!list.length) throw new Error("TMDB discover returned no results.");
-
-  const picked = list[Math.floor(Math.random() * list.length)];
-  const title = (picked.title || picked.name || "").trim();
-  const posterUrl = picked.poster_path
-    ? `https://image.tmdb.org/t/p/w500${picked.poster_path}`
-    : undefined;
-
-  return { title, tmdbId: picked.id, tmdbType: type, posterUrl };
-}
-
 async function anilistRandomAnime(): Promise<{ title: string; anilistId: number; posterUrl?: string }> {
   const page = 1 + Math.floor(Math.random() * 200);
   const perPage = 25;
@@ -1441,9 +1344,7 @@ async function anilistRandomAnime(): Promise<{ title: string; anilistId: number;
   return { title, anilistId: picked.id, posterUrl };
 }
 
-type TmdbTrendingResult = {
-  results?: Array<{ id: number; title?: string; name?: string }>;
-};
+
 
 function normTag(s: string) {
   return String(s || "")
@@ -1498,55 +1399,6 @@ function computeTasteProfile(items: MediaItem[]) {
   };
 
   return { topTags, typePref };
-}
-
-async function tmdbTrending(mediaType: "movie" | "tv"): Promise<TmdbTrendingResult> {
-  const key = process.env.NEXT_PUBLIC_TMDB_KEY;
-  if (!key) throw new Error("Missing TMDB key (NEXT_PUBLIC_TMDB_KEY).");
-
-  const url = new URL(`https://api.themoviedb.org/3/trending/${mediaType}/week`);
-  url.searchParams.set("api_key", key);
-
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`TMDB trending failed (${res.status}).`);
-  return (await res.json()) as TmdbTrendingResult;
-}
-
-type TmdbGenreListResult = { genres?: Array<{ id: number; name: string }> };
-
-async function tmdbGenreList(type: "movie" | "tv"): Promise<Array<{ id: number; name: string }>> {
-  const key = process.env.NEXT_PUBLIC_TMDB_KEY;
-  if (!key) throw new Error("Missing TMDB key (NEXT_PUBLIC_TMDB_KEY).");
-
-  const url = new URL(`https://api.themoviedb.org/3/genre/${type}/list`);
-  url.searchParams.set("api_key", key);
-
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`TMDB genre list failed (${res.status}).`);
-
-  const json = (await res.json()) as TmdbGenreListResult;
-  return Array.isArray(json.genres) ? json.genres : [];
-}
-
-async function tmdbDiscoverByGenres(type: "movie" | "tv", genreIds: number[]) {
-  const key = process.env.NEXT_PUBLIC_TMDB_KEY;
-  if (!key) throw new Error("Missing TMDB key (NEXT_PUBLIC_TMDB_KEY).");
-
-  const page = 1 + Math.floor(Math.random() * 50);
-
-  const url = new URL(`https://api.themoviedb.org/3/discover/${type}`);
-  url.searchParams.set("api_key", key);
-  url.searchParams.set("include_adult", "false");
-  url.searchParams.set("sort_by", "vote_count.desc");
-  url.searchParams.set("page", String(page));
-
-  if (genreIds.length) url.searchParams.set("with_genres", genreIds.join(","));
-
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`TMDB discover-by-genres failed (${res.status}).`);
-
-  const json = (await res.json()) as TmdbDiscoverResult;
-  return (json.results ?? []).filter((x) => x && x.id);
 }
 
 function scoreCandidate(opts: { candidateTags: string[]; userTopTags: string[]; typeBoost: number }) {
