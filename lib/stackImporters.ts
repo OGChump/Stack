@@ -1116,7 +1116,7 @@ function parseLetterboxdCsv(text: string, fileName: string, offset = 0) {
 
     const rating = typeof rawRating === "number" && rawRating > 0
 
-      ? Math.max(0, Math.min(10, rawRating <= 5 ? rawRating * 2 : rawRating))
+      ? Math.max(0, Math.min(10, headers[ratingIndex] !== "rating10" && rawRating <= 5 ? rawRating * 2 : rawRating))
 
       : undefined;
 
@@ -1179,12 +1179,17 @@ function parseLetterboxdCsv(text: string, fileName: string, offset = 0) {
 
 
 function mergeLetterboxdCandidates(candidates: StackImportCandidate[]) {
+  const datesByFilm = new Map<string, Set<string>>();
 
   const byKey = new Map<string, StackImportCandidate>();
 
   for (const candidate of candidates) {
 
-    const key = `${normalizeTitle(candidate.title)}:${candidate.year ?? ""}`;
+    const titleKey = candidate.title.normalize("NFC").toLowerCase().trim().replace(/\s+/g, " ");
+    const key = JSON.stringify([titleKey, candidate.year]);
+    const dates = datesByFilm.get(key) ?? new Set<string>();
+    if (candidate.dateFinished) dates.add(candidate.dateFinished);
+    datesByFilm.set(key, dates);
 
     const existing = byKey.get(key);
 
@@ -1230,9 +1235,8 @@ function mergeLetterboxdCandidates(candidates: StackImportCandidate[]) {
 
         candidate.rewatchCount ?? 0,
 
-        (existing.rewatchCount ?? 0) +
-
-          (existing.dateFinished && candidate.dateFinished && existing.dateFinished !== candidate.dateFinished ? 1 : 0)
+        existing.rewatchCount ?? 0,
+        dates.size - 1
 
       ) || undefined,
 
