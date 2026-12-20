@@ -7,31 +7,42 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
 
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let mounted = true;
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
+    let received = false;
+    const timer = window.setTimeout(() => {
+      if (mounted && !received) setFailed(true);
+    }, 12000);
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!mounted || received) return;
+      if (error) { setFailed(true); return; }
+      received = true;
+      clearTimeout(timer);
       setSignedIn(!!data.session);
       setReady(true);
-    });
+    }).catch(() => { if (mounted && !received) setFailed(true); });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!mounted) return;
+      received = true;
+      clearTimeout(timer);
       setSignedIn(!!session);
       setReady(true);
     });
 
     return () => {
       mounted = false;
+      clearTimeout(timer);
       sub.subscription.unsubscribe();
     };
   }, []);
 
   if (!ready) {
     return (
-      <div className="min-h-screen bg-neutral-950 text-neutral-100 grid place-items-center">
-        <div className="text-sm text-neutral-400">Loading…</div>
+      <div className="min-h-screen text-neutral-100 grid place-items-center" style={{background:"var(--stack-theme-bg, #0a0a0a)"}}>
+        <div className="text-sm text-neutral-400">{failed ? <button type="button" onClick={() => location.reload()}>Session check timed out. Retry</button> : "Loading…"}</div>
       </div>
     );
   }

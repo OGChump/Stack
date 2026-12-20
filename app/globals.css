@@ -140,3 +140,11 @@ body {
   background: color-mix(in srgb, var(--danger) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
 }
+/* Keep keyboard focus visible without automatic input zoom on small screens. */
+@media (max-width: 640px) and (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):focus,
+  textarea:focus, select:focus { font-size: max(16px, 1rem); }
+  input, select, textarea { max-width: 100%; scroll-margin-block: 5rem; }
+  [role="dialog"] { max-width: 100%; max-height: 100dvh; overflow-y: auto; }
+  html[data-stack-custom-background="1"] { background-attachment: scroll !important; }
+}
