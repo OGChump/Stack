@@ -150,7 +150,7 @@ body {
 }
 
 /* Stack interface preview */
-.ui-stack{
+.ui-stack,.ui-dock{
   --ink:var(--stack-theme-fg,#edf3ff);
   --tint:color-mix(in srgb,var(--stack-theme-focus,#64748b) 52%,#e1f3ff);
   --edge:color-mix(in srgb,var(--tint) 16%,transparent);
@@ -162,7 +162,7 @@ body {
   font-variant-numeric:tabular-nums;
   font-family:var(--font-geist-sans),system-ui,sans-serif;
 }
-.stack-corners-square .ui-stack,html[data-stack-corner-style=square] .ui-stack{--curve:0px}
+.stack-corners-square :is(.ui-stack,.ui-dock),html[data-stack-corner-style=square] :is(.ui-stack,.ui-dock){--curve:0px}
 .ui-stack :is(a,button,summary){touch-action:manipulation;cursor:pointer;transition:color .16s,background-color .16s,border-color .16s}
 .ui-stack :is(a,button,summary,input,select,textarea):focus-visible{outline:2px solid var(--tint);outline-offset:2px}
 .ui-stack :is(.text-neutral-500,.text-neutral-600){color:var(--quiet)}
@@ -292,4 +292,12 @@ body {
 }
 @media(prefers-reduced-motion:reduce){
   .ui-stack *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}
+
+.ui-dock a:focus-visible{outline:2px solid var(--tint)}
+@media(max-width:639px){
+  .stack-bg .stack-mobile-readable-surface.rounded-t-3xl{max-height:90dvh;overflow:auto;overscroll-behavior:contain}
+  .ui-stack .ui-chart-heading select{width:auto}
+  .ui-status a:last-child:nth-child(odd){flex-grow:1}
+  .ui-stack .stack-poster-card>.p-3>.grid button{font-size:11px}
 }
