@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
-
+import {normTitle, similarityScore, topTags} from "@/lib/stackMatching";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
@@ -1097,16 +1097,7 @@ function computeVisibleProfileStats(items: MediaItem[]) {
     .filter((r): r is number => typeof r === "number" && Number.isFinite(r));
   const avgRating = ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : undefined;
 
-  const tagCounts = new Map<string, number>();
-  for (const item of items) {
-    for (const tag of item.tags ?? []) {
-      const key = String(tag || "").trim();
-      if (!key) continue;
-      tagCounts.set(key, (tagCounts.get(key) ?? 0) + 1);
-    }
-  }
-
-  const topGenre = Array.from(tagCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+  const topGenre = topTags(items)[0];
 
   return {
     total,
@@ -1251,53 +1242,7 @@ function uniqTags(tags: string[]) {
   return out;
 }
 
-function normTitle(s: string) {
-  return String(s || "")
-    .toLowerCase()
-    .replace(/[\u2019']/g, "'")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
 
-function levenshtein(a: string, b: string) {
-  const s = a;
-  const t = b;
-  const m = s.length;
-  const n = t.length;
-  if (m === 0) return n;
-  if (n === 0) return m;
-
-  const dp = new Array(n + 1);
-  for (let j = 0; j <= n; j++) dp[j] = j;
-
-  for (let i = 1; i <= m; i++) {
-    let prev = dp[0];
-    dp[0] = i;
-    for (let j = 1; j <= n; j++) {
-      const temp = dp[j];
-      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
-      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
-      prev = temp;
-    }
-  }
-  return dp[n];
-}
-
-function similarityScore(aRaw: string, bRaw: string) {
-  const a = normTitle(aRaw);
-  const b = normTitle(bRaw);
-  if (!a || !b) return 0;
-  if (a === b) return 1;
-
-  if (b.startsWith(a)) {
-    const prefixBoost = 0.15 * Math.min(1, a.length / Math.max(1, b.length));
-    return Math.min(1, 0.85 + prefixBoost);
-  }
-
-  const dist = levenshtein(a, b);
-  const denom = Math.max(a.length, b.length);
-  return denom ? 1 - dist / denom : 0;
-}
 
 function getMovieProgressDefaults(item: MediaItem) {
   const total =
@@ -2169,6 +2114,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   const loadedUserIdRef = useRef<string | null>(null);
   const activeAuthUserRef = useRef<string | null>(null);
   const confirmedUserIdRef = useRef<string | null>(null);
+  const versionRef = useRef<{user:string; stamp:string} | null>(null);
   const lastPersistedFingerprintRef = useRef<string>("");
   const loadGenerationRef = useRef(0);
   const cloudDirtyRef = useRef(false);
@@ -3312,10 +3258,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       const exactProfileDisplay = resolveMatches((exactDisplayMatches ?? []) as ProfileRow[]);
       if (exactProfileDisplay.profile || exactProfileDisplay.ambiguous) return exactProfileDisplay;
 
-      const { data: stackRows, error: stackRowsError } = await supabase
-        .from("media_items")
-        .select("user_id,data")
-        .limit(500);
+      const { data: stackRows, error: stackRowsError } = await supabase.rpc("stack_visible_friends_v1");
 
       if (stackRowsError) console.warn(stackRowsError);
 
@@ -3539,11 +3482,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
     if (!confirmed) return;
 
-    const { error } = await supabase
-      .from("friends")
-      .delete()
-      .eq("user_id", userId)
-      .eq("friend_id", friendId);
+    const { error } = await supabase.rpc("stack_remove_friend_v1", {other_id: friendId});
 
     if (error) {
       console.error(error);
@@ -3551,13 +3490,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       return;
     }
 
-    const reciprocal = await supabase
-      .from("friends")
-      .delete()
-      .eq("user_id", friendId)
-      .eq("friend_id", userId);
 
-    if (reciprocal.error) console.warn(reciprocal.error);
 
     setSettings((prev) => {
       const nextNicknames = { ...(prev.friendNicknames ?? {}) };
@@ -3787,7 +3720,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
       let { data, error } = await supabase
         .from("media_items")
-        .select("data")
+        .select("data,updated_at")
         .eq("user_id", uidStr)
         .maybeSingle();
 
@@ -3846,7 +3779,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
           return;
         }
         const retry = await supabase.from("media_items")
-          .select("data").eq("user_id", uidStr).maybeSingle();
+          .select("data,updated_at").eq("user_id", uidStr).maybeSingle();
         if (!isCurrentLoad()) return;
         if (retry.error || !retry.data) {
           setSaveStatus("New account storage could not be verified. No existing row was changed.");
@@ -3907,6 +3840,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       setHasSessionDisplayCache(true);
 
       loadedUserIdRef.current = uidStr;
+      versionRef.current = {user: uidStr, stamp: data.updated_at};
       lastPersistedFingerprintRef.current = persistenceFingerprint(
         parsedItems,
         loadedSettings,
@@ -4003,12 +3937,19 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
       // UPDATE only. Never UPSERT from the browser. If the account row is
       // missing, fail closed instead of creating/replacing data unexpectedly.
+      const version = versionRef.current;
+      if (!version?.stamp || version.user !== uidStr) {
+        setSaveStatus("Cloud version unavailable. Export your local changes before reloading.");
+        return;
+      }
       const { data: updatedRow, error } = await supabase
         .from("media_items")
         .update({ data: dataPayload })
         .eq("user_id", uidStr)
-        .select("user_id")
+        .eq("updated_at",version.stamp)
+        .select("user_id,updated_at")
         .maybeSingle();
+      if (versionRef.current !== version || activeAuthUserRef.current !== uidStr) return;
 
       if (error) {
         console.error(error);
@@ -4017,9 +3958,10 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       }
 
       if (!updatedRow?.user_id || updatedRow.user_id !== uidStr) {
-        setSaveStatus("Save blocked: your account storage row was not found. Nothing was created or overwritten.");
+        setSaveStatus("Cloud data changed or is unavailable. Export your local edits before reloading. No cloud changes were made.");
         return;
       }
+      versionRef.current = {user: uidStr, stamp: updatedRow.updated_at};
 
       lastPersistedFingerprintRef.current = fingerprint;
       cloudDirtyRef.current = currentDraftFingerprintRef.current !== fingerprint;
@@ -4604,7 +4546,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         if (existingTitles.has(t.toLowerCase())) continue;
         pool.push({ title: t, tmdbId: d.id, tmdbType: "tv" });
       }
-
+      const seen = new Set(items.filter(i=>i.tmdbType && i.tmdbId).map(i=>`${i.tmdbType}:${i.tmdbId}`));
       const seen = new Set<string>();
       const unique = pool.filter((x) => {
         const k = `${x.tmdbType}:${x.tmdbId}`;
@@ -4629,7 +4571,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         tags: string[];
       }> = [];
 
-      for (const c of candidates) {
+      for (let offset=0; offset<candidates.length; offset+=4) {
+        await Promise.all(candidates.slice(offset,offset+4).map(async (c) => {
         try {
           const d = await tmdbDetails(c.tmdbId, c.tmdbType);
           const posterUrl = d.poster_path
@@ -4656,6 +4599,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             tags,
           });
         } catch {}
+        }));
       }
 
       enriched.sort((a, b) => b.score - a.score);
@@ -4884,6 +4828,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       return;
     }
 
+    let cancelled = false;
     const key = `${type}:${title.toLowerCase()}`;
     lastAutofillKey.current = key;
 
@@ -4892,10 +4837,10 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     autofillTimer.current = window.setTimeout(async () => {
       try {
         setAutofillStatus("Searching…");
-        if (lastAutofillKey.current !== key) return;
+        if (cancelled || lastAutofillKey.current !== key) return;
 
         const pushSuggestions = async (list: Suggestion[]) => {
-          if (lastAutofillKey.current !== key) return;
+          if (cancelled || lastAutofillKey.current !== key) return;
           const q = title;
           const scored = list
             .map((x) => ({ x, score: similarityScore(q, x.title) }))
@@ -4923,8 +4868,9 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         if (type === "movie" || type === "tv") {
           const tmdbType: "movie" | "tv" = type;
           const s = await tmdbSearch(title, tmdbType);
-          const results = (s?.results ?? []).slice(0, 7);
+          const results = (s?.results ?? []).slice(0, 25);
 
+          if (cancelled) return;
           if (!results.length) {
             setSuggestions([]);
             setGhostTitle("");
@@ -4977,7 +4923,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             return;
           }
 
-          const results = (json.results ?? []).slice(0, 7);
+          const results = (json.results ?? []).slice(0, 25);
+          if (cancelled) return;
           if (!results.length) {
             setSuggestions([]);
             setGhostTitle("");
@@ -5017,7 +4964,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             return;
           }
 
-          const results = (json.results ?? []).slice(0, 7);
+          const results = (json.results ?? []).slice(0, 25);
+          if (cancelled) return;
           if (!results.length) {
             setSuggestions([]);
             setGhostTitle("");
@@ -5042,12 +4990,14 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
         setAutofillStatus("");
       } catch (e: unknown) {
+          if (cancelled) return;
         const msg = e instanceof Error ? e.message : "Unknown error";
         setAutofillStatus(`Auto-fill error: ${msg}`);
       }
     }, 450);
 
     return () => {
+      cancelled = true;
       if (autofillTimer.current) window.clearTimeout(autofillTimer.current);
     };
   }, [form.title, form.type, autoAutofill]);
@@ -5293,7 +5243,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     try {
       setAdminFeedbackStatus("Loading all feedback…");
 
-      const { data, error } = await supabase.from("media_items").select("user_id,data");
+      const { data, error } = await supabase.rpc("stack_feedback_v1");
 
       if (error) {
         console.error(error);
@@ -5425,11 +5375,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
     try {
       setFriendActivityStatus("Loading friend activity…");
-      const friendIds = friendsList.map((f) => f.friend_id);
-      const { data, error } = await supabase
-        .from("media_items")
-        .select("user_id,data")
-        .in("user_id", friendIds);
+      const { data, error } = await supabase.rpc("stack_visible_friends_v1");
 
       if (error) {
         console.error(error);
