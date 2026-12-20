@@ -53,7 +53,7 @@ export type StackView =
   | "feedback"
   | "settings";
 
-const STATUSES = [
+export const STATUSES = [
   { id: "completed", label: "Completed" },
   { id: "in_progress", label: "In Progress" },
   { id: "planned", label: "Planned" },
@@ -63,7 +63,7 @@ const STATUSES = [
 type Status = (typeof STATUSES)[number]["id"];
 type FriendLibraryStatusFilter = "all" | Status;
 
-type MediaItem = {
+export type MediaItem = {
   id: string;
   title: string;
   type: MediaType;
@@ -480,7 +480,7 @@ function persistenceFingerprint(
   }
 }
 
-const TYPE_LABEL: Record<MediaType, string> = {
+export const TYPE_LABEL: Record<MediaType, string> = {
   movie: "Movie",
   tv: "TV",
   anime: "Anime",
@@ -1057,7 +1057,7 @@ type ListDisplayPreferences = {
   showTags: boolean;
 };
 
-const DEFAULT_LIST_DISPLAY: ListDisplayPreferences = {
+export const DEFAULT_LIST_DISPLAY: ListDisplayPreferences = {
   showRating: true,
   showType: true,
   showProgress: true,
@@ -9289,7 +9289,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             </div>
           ) : null}
 
-          <footer className="pt-6 text-xs text-neutral-500">Save</footer>
+          <footer className="pt-3 text-xs text-neutral-400" aria-label="Save status">{saveStatus}</footer>
         </div>
 
         {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" && mobileFiltersOpen ? (
@@ -9396,7 +9396,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
 /* ================= BOARD VIEW ================= */
 
-function BoardView({
+export function BoardView({
   items,
   onDelete,
   onUpdate,
@@ -9448,7 +9448,7 @@ function StatusColumn({ status, title, children }: { status: Status; title: stri
   );
 }
 
-function MediaPosterGrid({
+export function MediaPosterGrid({
   items,
   onDelete,
   onUpdate,
@@ -9649,7 +9649,7 @@ function MediaPosterCard({
 
 /* ================= MAL ROW ================= */
 
-function MALRow({
+export function MALRow({
   item,
   onDelete,
   onUpdate,
@@ -9825,7 +9825,7 @@ function MALRow({
             >
               {displayPoster ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">No cover</div>
               )}
@@ -10126,7 +10126,7 @@ function MALRow({
           >
             {displayPoster ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+              <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">No cover</div>
             )}
@@ -10589,7 +10589,7 @@ function CardDraggable({
             >
               {displayPoster ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">—</div>
               )}
@@ -10970,7 +10970,7 @@ function MediaItemDetailModal({
             <div className="w-36 sm:w-full max-w-[190px] mx-auto sm:mx-0 aspect-[2/3] rounded-2xl overflow-hidden bg-neutral-900 border border-white/10 shadow-lg shadow-black/20">
               {displayPoster ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-xs text-neutral-600">
                   No cover
@@ -11391,7 +11391,7 @@ function FriendReadOnlyCard({
             >
               {displayPoster ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">—</div>
               )}
@@ -11505,7 +11505,7 @@ function FriendReadOnlyRow({
           >
             {displayPoster ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+              <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">No cover</div>
             )}
