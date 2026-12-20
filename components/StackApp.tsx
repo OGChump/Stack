@@ -4547,7 +4547,6 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         pool.push({ title: t, tmdbId: d.id, tmdbType: "tv" });
       }
       const seen = new Set(items.filter(i=>i.tmdbType && i.tmdbId).map(i=>`${i.tmdbType}:${i.tmdbId}`));
-      const seen = new Set<string>();
       const unique = pool.filter((x) => {
         const k = `${x.tmdbType}:${x.tmdbId}`;
         if (seen.has(k)) return false;
