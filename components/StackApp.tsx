@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
+import { seriesMinutes } from "@/lib/seriesMinutes";
 import { tmdbSearch, tmdbDetails, tmdbRecommendations, tmdbDiscoverRandom, tmdbTrending, tmdbGenreList, tmdbDiscoverByGenres } from "@/lib/stackCatalog";
 import {normTitle, similarityScore, topTags} from "@/lib/stackMatching";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -80,6 +81,7 @@ type MediaItem = {
   notes?: string;
   rewatchCount?: number;
   runtime?: number;
+  runtimeUnit?: "episode";
   status: Status;
   tags: string[];
   createdAt: string;
@@ -1588,8 +1590,8 @@ function applyExactAniListImportMatch(
     posterUrl: exact.coverUrl || candidate.posterUrl,
     tags: uniqTags([...(candidate.tags ?? []), ...(exact.genres ?? [])]),
     runtime:
-      anilistType === "ANIME" && exact.duration && exact.episodes
-        ? exact.duration * exact.episodes
+      anilistType === "ANIME" && exact.duration
+        ? exact.duration
         : candidate.runtime,
     progressTotal: progressTotal ?? undefined,
     progressCur:
@@ -1757,8 +1759,8 @@ async function matchImportWithAniList(
     posterUrl: best.row.coverUrl || details.coverUrl || candidate.posterUrl,
     tags: uniqTags([...(candidate.tags ?? []), ...(best.row.genres ?? []), ...(details.genres ?? [])]),
     runtime:
-      anilistType === "ANIME" && details.duration && details.episodes
-        ? details.duration * details.episodes
+      anilistType === "ANIME" && details.duration
+        ? details.duration
         : candidate.runtime,
     progressTotal: progressTotal ?? undefined,
     progressCur,
@@ -2340,6 +2342,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             anilistType: candidate.anilistType ?? item.anilistType,
             tags: uniqTags([...(item.tags ?? []), ...(candidate.tags ?? [])]),
             runtime: item.runtime ?? candidate.runtime,
+            runtimeUnit: item.runtime == null && item.type === "anime" && candidate.runtime
+              ? "episode" as const : item.runtimeUnit,
             progressTotal: item.progressTotal ?? candidate.progressTotal,
           };
         })
@@ -2476,6 +2480,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         notes: candidate.notes,
         rewatchCount: candidate.rewatchCount,
         runtime: candidate.runtime,
+        runtimeUnit: candidate.type === "anime" && candidate.runtime ? "episode" as const : undefined,
         status: candidate.status as Status,
         tags: uniqTags(candidate.tags ?? []),
         createdAt,
@@ -5790,27 +5795,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       }
 
       if (i.type === "tv" || i.type === "anime") {
-        const perEp =
-          typeof i.runtime === "number" && i.runtime > 0 ? i.runtime : 0;
-
-        const cur =
-          typeof i.progressCurOverride === "number"
-            ? i.progressCurOverride
-            : typeof i.progressCur === "number"
-            ? i.progressCur
-            : undefined;
-
-        const total =
-          typeof i.progressTotalOverride === "number"
-            ? i.progressTotalOverride
-            : typeof i.progressTotal === "number"
-            ? i.progressTotal
-            : undefined;
-
-        const episodes =
-          typeof cur === "number" ? cur : typeof total === "number" ? total : 0;
-
-        if (perEp > 0 && episodes > 0) sum += perEp * episodes;
+        sum += seriesMinutes(i);
         continue;
       }
     }
