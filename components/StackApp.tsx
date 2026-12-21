@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
+import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 const Lists=dynamic(()=>import("./Lists").then(m=>m.Lists));
 const CatalogShelf=dynamic(()=>import("./CatalogShelf").then(m=>m.CatalogShelf));
@@ -1963,8 +1964,18 @@ async function mapImportWithConcurrency<T, R>(
 
 /* ================= APP ================= */
 
-export default function StackApp({ view = "all" }: { view?: StackView }) {
+export default function StackApp({ view: initialView = "all" }: { view?: StackView }) {
+  const pathname = usePathname();
+  const routes: Record<string, StackView> = {
+    "/":"all", "/completed":"completed", "/in-progress":"in_progress",
+    "/planned":"planned", "/dropped":"dropped", "/add":"add", "/stats":"stats",
+    "/friends":"friends", "/discover":"discover", "/feed":"feed",
+    "/feedback":"feedback", "/settings":"settings"
+  };
+  const view = routes[pathname ?? ""] ?? initialView;
+  const [syncFailed, setSyncFailed] = useState(false);
   const [listsOpen,showLists]=useState(false);
+  useEffect(() => { showLists(false); setMobileFiltersOpen(false); }, [view]);
   const [section,setSection]=useState("Browse"),[statsSection,setStatsSection]=useState("Overview");
   const [minScore,setMinScore]=useState(""),[maxScore,setMaxScore]=useState(""),[yearFilter,setYearFilter]=useState("");
   const [statsMonth, setStatsMonth] = useState<string>("all");
@@ -3571,6 +3582,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       if (options?.background && (cloudDirtyRef.current || savePendingCountRef.current > 0)) {
         return;
       }
+      if (!options?.background) setSyncFailed(false);
       const generation = ++loadGenerationRef.current;
       const isCurrentLoad = () =>
         generation === loadGenerationRef.current &&
@@ -3594,9 +3606,11 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         .from("media_items")
         .select("data,updated_at")
         .eq("user_id", uidStr)
+        .abortSignal(AbortSignal.timeout(20000))
         .maybeSingle();
 
       if (!isCurrentLoad()) return;
+      if (error && !options?.background) setSyncFailed(true);
 
       if (error) {
         console.error(error);
@@ -4054,13 +4068,15 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   useEffect(() => {
     let mounted = true;
 
+    let receivedSession = false;
     supabase.auth.getUser().then(({ data }) => {
-      if (!mounted) return;
+      if (!mounted || receivedSession) return;
       handleAuthenticatedUser(data.user ? { id: data.user.id, email: data.user.email } : null);
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_evt, session) => {
       if (!mounted) return;
+      receivedSession = true;
       const user = session?.user ?? null;
       handleAuthenticatedUser(user ? { id: user.id, email: user.email } : null);
     });
@@ -4074,11 +4090,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   useEffect(() => {
     if (!userId || !cloudLoaded || loadedUserId !== userId) return;
 
-    const reloadFromCloud = () => {
-      if (!cloudDirtyRef.current && savePendingCountRef.current === 0) {
-        void loadCloud(userId, { background: true });
-      }
-    };
+    const reloadFromCloud = () => { void checkVersion().catch(() => {}); };
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") reloadFromCloud();
@@ -4095,7 +4107,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       checking = true;
       try {
         const { data, error } = await supabase.from("media_items")
-          .select("updated_at").eq("user_id", userId).maybeSingle();
+          .select("updated_at").eq("user_id", userId)
+          .abortSignal(AbortSignal.timeout(12000)).maybeSingle();
         if (disposed || error || !data || versionRef.current !== version ||
             activeAuthUserRef.current !== userId || savePendingCountRef.current > 0) return;
         if (data.updated_at === version.stamp) return;
@@ -5199,6 +5212,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         method: "GET",
         headers: { Authorization: `Bearer ${accessToken}` },
         cache: "no-store",
+        signal: AbortSignal.timeout(15000),
       });
 
       const json = (await response.json()) as AdminOverviewResponse & { error?: string };
@@ -6129,6 +6143,24 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   const showingVerifiedSessionCache =
     !!userId && hasSessionDisplayCache && !accountDataReady;
 
+  function navigateTab(event: React.MouseEvent<HTMLDivElement>) {
+    if (!userId || !cloudLoaded || loadedUserId !== userId ||
+        confirmedUserIdRef.current !== userId || event.defaultPrevented ||
+        event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element
+      ? event.target.closest<HTMLAnchorElement>(".ui-nav a, .ui-status a, .ui-dock a, a.ui-brand") : null;
+    if (!link || link.origin !== location.origin || !routes[link.pathname] ||
+        link.search || link.hash || link.target || link.hasAttribute("download")) return;
+    if (link.pathname !== location.pathname) window.history.pushState(null, "", link.pathname);
+    event.preventDefault();
+    window.scrollTo(0, 0);
+  }
+
+  const retrySync = userId && syncFailed && !accountDataReady ? (
+    <button type="button" className="rounded-lg px-3 py-2 bg-white/10"
+      onClick={() => { if (confirmedUserIdRef.current === userId && activeAuthUserRef.current === userId) void loadCloud(userId); }}>Retry sync</button>
+  ) : null;
+
   if (pendingAuthUser) {
     const accountLabel = pendingAuthUser.email || `${pendingAuthUser.id.slice(0, 8)}…`;
     return (
@@ -6216,6 +6248,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
               <div className="text-xs text-neutral-500">{saveStatus || "Verifying account data…"}</div>
               {authEmail ? <div className="text-[11px] text-neutral-600 mt-0.5 truncate">{authEmail}</div> : null}
             </div>
+            {retrySync}
             <button
               type="button"
               onClick={handleLogout}
@@ -6231,7 +6264,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
   return (
     <>
-      <div
+      <div onClickCapture={navigateTab}
         className={[
           "min-h-screen stack-bg relative overflow-x-hidden",
           settings.compactMode ? "stack-compact" : "",
@@ -6257,6 +6290,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                   {saveStatus || "Revalidating your account…"}
                 </div>
               </div>
+              {retrySync}
               <button
                 type="button"
                 onClick={handleLogout}
