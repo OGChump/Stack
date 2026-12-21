@@ -23,11 +23,11 @@ export function StackNavigation({view,main,actions,counts,mobile=false}:{view:st
     <Icon name={n.key}/><span>{n.label}</span>
   </Link>;
   if(mobile) return <nav className="ui-dock" aria-label="Mobile Stack navigation">
-    {["all","feed","add","friends","stats"].map(k=>draw(pages.find(n=>n.key===k)!))}
+    {["all","discover","add","friends","stats"].map(k=>draw(pages.find(n=>n.key===k)!))}
   </nav>;
   return <>
     <nav className="ui-nav" aria-label="Stack navigation">
-      {["all","feed","discover","friends","stats","feedback","settings","add"].map(k=>draw(pages.find(n=>n.key===k)!))}
+      {["all","discover","stats","friends","feed","feedback","settings","add"].map(k=>draw(pages.find(n=>n.key===k)!))}
     </nav>
     {library && <nav className="ui-status" aria-label="Library status">
       {main.map(n=><Link key={n.key} href={n.href} aria-current={view===n.key?"page":undefined}>{n.label} <span>{counts[n.key]??0}</span></Link>)}
