@@ -5277,7 +5277,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     }
   }, [view, settingsTab, isAdminUser, adminOverview, loadAdminOverview]);
 
+  const activityRequest = useRef<AbortController | null>(null);
   const loadFriendActivity = useCallback(async () => {
+    activityRequest.current?.abort();
+    const controller = new AbortController();
+    activityRequest.current = controller;
     const requestingUserId = activeAuthUserRef.current;
     if (!requestingUserId || loadedUserIdRef.current !== requestingUserId) return;
 
@@ -5289,7 +5293,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
     try {
       setFriendActivityStatus("Loading friend activity…");
-      const { data, error } = await supabase.rpc("stack_visible_friends_v1");
+      const { data, error } = await supabase.rpc("stack_visible_friends_v1")
+        .abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
+      if (controller.signal.aborted || activeAuthUserRef.current !== requestingUserId) return;
 
       if (error) {
         console.error(error);
@@ -5301,7 +5307,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       setFriendActivityRows((data ?? []) as Array<{ user_id: string; data: any }>);
       setFriendActivityStatus(data?.length ? "Loaded." : "No friend activity found yet.");
     } catch {
-      setFriendActivityStatus("Friend activity is unavailable right now.");
+      if (!controller.signal.aborted && activeAuthUserRef.current === requestingUserId) setFriendActivityStatus("Friend activity is unavailable right now.");
     }
   }, [friendsList]);
 
@@ -5317,7 +5323,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         loadFriends(userId),
       ]);
 
-      await loadFriendActivity();
       setFriendStatus("Friends are up to date.");
     } catch (e) {
       console.error(e);
@@ -5331,12 +5336,14 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     loadIncomingFriendRequests,
     loadOutgoingFriendRequests,
     loadFriends,
-    loadFriendActivity,
   ]);
 
+  const activityVisible = view === "feed" || view === "friends";
   useEffect(() => {
-    if (view === "feed" || view === "friends") loadFriendActivity();
-  }, [view, loadFriendActivity]);
+    if (!activityVisible) return;
+    void loadFriendActivity();
+    return () => activityRequest.current?.abort();
+  }, [activityVisible, loadFriendActivity]);
 
   const activityFeed = useMemo(() => {
     const selfName = settings.displayName?.trim() || settings.usernameTag?.trim() || "You";
