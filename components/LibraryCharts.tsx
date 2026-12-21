@@ -3,7 +3,7 @@ import React, {useState} from "react";
 
 import {annualRecap, MONTHS as months, type RecapPoint as Point} from "../lib/annualRecap";
 
-export function LibraryCharts({points,filtered,period}:{points:Point[];filtered:Point[];period:string}) {
+export function LibraryCharts({points,filtered,period,annual=false}:{annual?:boolean;points:Point[];filtered:Point[];period:string}) {
   const years=Array.from(new Set(points.map(i=>i.date.slice(0,4)).filter(y=>/^\d{4}$/.test(y)))).sort().reverse();
   const [selected,setSelected]=useState("");
   const [pick,setPick]=useState(-1);
@@ -25,7 +25,7 @@ export function LibraryCharts({points,filtered,period}:{points:Point[];filtered:
   const max=Math.max(1,...ratings.map(a=>a.length));
   const label=(idx:number)=>idx===0?"0 to 1":"Above "+idx+" through "+(idx+1);
   return <div className="ui-charts">
-    <section className="stack-surface rounded-3xl">
+    {!annual&&<><section className="stack-surface rounded-3xl">
       <div className="ui-chart-heading flex-wrap"><h3>Completion history</h3><select aria-label="Timeline range" value={mode} onChange={e=>{setMode(e.target.value as "year"|"rolling");setPick(-1)}}><option value="year">Year comparison</option><option value="rolling">Last 12 months</option></select>{mode==="year" && year && <select aria-label="Comparison year" value={year} onChange={e=>{setSelected(e.target.value);setPick(-1)}}>
         {years.map(y=><option key={y}>{y}</option>)}</select>}</div>
       {!year?<p>No dated completions yet.</p>:<>
@@ -39,7 +39,7 @@ export function LibraryCharts({points,filtered,period}:{points:Point[];filtered:
         })}
       </div>
       <div aria-live="polite">{pick<0?"Choose a month to view titles.":<>{mode==="year"?months[pick]+" "+year:rollingKeys[pick].key} · {current[pick].length} completed <Titles rows={current[pick]}/>{mode==="year"&&<><p>{months[pick]} {prior} · {previous[pick].length} completed</p><Titles rows={previous[pick]}/></>}</>}</div>
-      <small>Uses completion dates, then tracked month or entry date. Unknown dates are excluded.</small></>}
+      </>}
     </section>
     <section className="stack-surface rounded-3xl">
       <div className="ui-chart-heading"><h3>Rating distribution</h3><strong>{total(ratings)} rated</strong></div>
@@ -51,10 +51,11 @@ export function LibraryCharts({points,filtered,period}:{points:Point[];filtered:
           </button>)}
         </div>
         <div aria-live="polite">{score<0?"Choose a rating to see titles.":<>{label(score)} · {ratings[score].length} titles<Titles rows={ratings[score]}/></>}</div>
-        <small>Each bar includes scores up to its label.</small>
+        
       </>:<p>No rated completions in this period.</p>}
     </section>
-    <section className="stack-surface rounded-3xl col-span-full">
+    </>}
+    {annual&&<section className="stack-surface rounded-3xl col-span-full">
       <div className="ui-chart-heading"><h3>{year??"Annual"} recap</h3>{year&&<select aria-label="Recap year" value={year} onChange={e=>{setSelected(e.target.value);setPick(-1)}}>{years.map(y=><option key={y}>{y}</option>)}</select>}</div>
       {!recap.total?<p>No dated completions for this year.</p>:<>
         <p>{prev.total ? `${recap.total-prev.total>=0?"+":""}${recap.total-prev.total} completions vs ${prior}` : `No logged completions in ${prior} for comparison`}</p>
@@ -63,9 +64,9 @@ export function LibraryCharts({points,filtered,period}:{points:Point[];filtered:
         <details className="mt-4"><summary className="cursor-pointer">Top rated titles ({recap.rated} rated)</summary><Titles rows={recap.topRated}/></details>
         <details className="mt-3"><summary className="cursor-pointer">Favorites ({recap.favorites.length})</summary><Titles rows={recap.favorites}/></details>
         <button type="button" className="mt-4 px-3 py-2 rounded-xl border border-white/15 bg-white/5 text-sm hover:bg-white/10" onClick={()=>{const summary=[`${year} Stack recap`,`${recap.total} completed`,`${recap.rated} rated; average ${recap.average===null?"unrated":recap.average.toFixed(2)+"/10"}`,`${(recap.minutes/60).toFixed(1)} hours logged`,`Media: ${recap.types.map(t=>`${t.label}: ${t.count}`).join(", ")}`,`Top tags: ${recap.tags.slice(0,5).map(t=>`${t.label}: ${t.count}`).join(", ")}`,`Busiest month: ${months[recap.bestMonth]??"None"}`, "Top rated titles:",...recap.topRated.map(p=>`${p.title} (${p.type}): ${p.rating}/10`),"Favorites:",...recap.favorites.map(p=>`${p.title} (${p.type})`)].join("\n");const url=URL.createObjectURL(new Blob([summary],{type:"text/plain"}));const a=document.createElement("a");a.href=url;a.download=`stack-recap-${year}.txt`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Download recap</button>
-        <small>Recap uses the selected year, includes estimated dates where available, and respects media type exclusions. Logged time is based on recorded totals, not actual playback timestamps.</small>
+        
       </>}
-    </section>
+    </section>}
   </div>
 }
 

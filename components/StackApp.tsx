@@ -1,6 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
+import dynamic from "next/dynamic";
+const Lists=dynamic(()=>import("./Lists").then(m=>m.Lists));
+const CatalogShelf=dynamic(()=>import("./CatalogShelf").then(m=>m.CatalogShelf));
 import { StackMark, StackNavigation } from "./StackNavigation";
 import { LibraryCharts } from "./LibraryCharts";
 import { seriesMinutes } from "@/lib/seriesMinutes";
@@ -203,7 +206,7 @@ type PendingStackBackup = {
 };
 
 type MediaPick =
-  | {
+  | { reason?:string;
       provider: "tmdb";
       title: string;
       posterUrl?: string;
@@ -1961,6 +1964,9 @@ async function mapImportWithConcurrency<T, R>(
 /* ================= APP ================= */
 
 export default function StackApp({ view = "all" }: { view?: StackView }) {
+  const [listsOpen,showLists]=useState(false);
+  const [section,setSection]=useState("Browse"),[statsSection,setStatsSection]=useState("Overview");
+  const [minScore,setMinScore]=useState(""),[maxScore,setMaxScore]=useState(""),[yearFilter,setYearFilter]=useState("");
   const [statsMonth, setStatsMonth] = useState<string>("all");
   const [items, setItems] = useState<MediaItem[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
@@ -4367,20 +4373,22 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         .filter((i) => i.tmdbId && (i.tmdbType === "movie" || i.tmdbType === "tv"))
         .slice(0, 8);
 
-      const seeds = seed.length ? seed : fallbackSeed;
+      const seeds = (seed.length ? seed : fallbackSeed).slice(0,4);
+      const reasons=new Map<string,string>();
+      const responses=await Promise.all(seeds.map(i=>tmdbRecommendations(i.tmdbId!,i.tmdbType!).catch(()=>({results:[]}))));
 
       const pool: Array<{ title: string; tmdbId: number; tmdbType: "movie" | "tv" }> = [];
 
       for (const i of seeds) {
         const tmdbId = i.tmdbId!;
         const tmdbType = i.tmdbType!;
-        const rec = await tmdbRecommendations(tmdbId, tmdbType);
+        const rec = responses[seeds.indexOf(i)];
 
         for (const r of rec.results ?? []) {
           const t = (r.title || r.name || "").trim();
           if (!t) continue;
           if (existingTitles.has(t.toLowerCase())) continue;
-          pool.push({ title: t, tmdbId: r.id, tmdbType });
+          reasons.set(tmdbType+r.id,"Similar to "+i.title);pool.push({ title: t, tmdbId: r.id, tmdbType });
         }
       }
 
@@ -4451,7 +4459,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         return;
       }
 
-      const candidates = unique.slice(0, 80);
+      const candidates = unique.slice(0, 16);
       const enriched: Array<{
         provider: "tmdb";
         title: string;
@@ -4502,13 +4510,14 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
           top.map((p) => ({
             provider: "tmdb",
             title: p.title,
+            reason:reasons.get(p.tmdbType+p.tmdbId)??"Trending",
             tmdbId: p.tmdbId,
             tmdbType: p.tmdbType,
             posterUrl: p.posterUrl,
           }))
         );
 
-        setPickStatus("Here you go.");
+        setPickStatus("");
         return;
       }
 
@@ -4536,7 +4545,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                   posterUrl: r.posterUrl,
                 },
               ]);
-              setPickStatus("Here you go.");
+              setPickStatus("");
               return;
             }
 
@@ -4553,7 +4562,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                   posterUrl: r.posterUrl,
                 },
               ]);
-              setPickStatus("Here you go.");
+              setPickStatus("");
               return;
             }
 
@@ -4570,7 +4579,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                   posterUrl: r.posterUrl,
                 },
               ]);
-              setPickStatus("Here you go.");
+              setPickStatus("");
               return;
             }
 
@@ -4586,7 +4595,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                 posterUrl: r.posterUrl,
               },
             ]);
-            setPickStatus("Here you go.");
+            setPickStatus("");
             return;
           } catch {}
         }
@@ -5104,7 +5113,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       rewatchCount: 0,
     };
 
-    setItems((prev) => [item, ...prev]);
+    setItems((prev) => prev.some(i=>i.tmdbType===card.type&&i.tmdbId===card.id)?prev:[item, ...prev]);
     setDiscoverStatus(`Added ${card.title} to Planned.`);
   }, []);
 
@@ -5688,7 +5697,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   }, [items]);
 
   const filtered = useMemo(() => {
-    let out = items.slice();
+    let out = items.filter(i=>(!yearFilter||timelineDateForItem(i).slice(0,4)===yearFilter)&&(!minScore||typeof i.rating==="number"&&i.rating>=Number(minScore))&&(!maxScore||typeof i.rating==="number"&&i.rating<=Number(maxScore)));
 
     if (kindFilter !== "all") out = out.filter(i=>i.type===kindFilter);
     if (view === "completed") out = out.filter((i) => i.status === "completed");
@@ -5717,7 +5726,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     }
 
     return sortMediaItems(out, sortMode);
-  }, [items, kindFilter, view, query, sortMode, favoriteOnly, tagFilter]);
+  }, [items, kindFilter, view, query, sortMode, favoriteOnly, tagFilter,minScore,maxScore,yearFilter]);
 
   const grouped = useMemo(() => {
     if (groupMode === "none") return null;
@@ -6041,7 +6050,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     return { thisYearTop, lastYearTop, year: y };
   }, [items, excludeTypes]);
 
-  const clearStackFilters = useCallback(() => {
+  const clearStackFilters = useCallback(() => { setMinScore("");setMaxScore("");setYearFilter("");
     setKindFilter("all");
     setQuery("");
     setTagFilter("all");
@@ -6537,23 +6546,24 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
               <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 text-center sm:text-left">
                 <div>
                   <div className="text-2xl font-semibold tracking-tight">Stats</div>
-                  <div className="text-xs text-neutral-500">
-                    Filter:
-                    <span className="text-neutral-300 ml-1">
-                      {statsMonth === "all" ? "All time" : statsMonth}
-                    </span>
-                  </div>
+
+
+
+
+
+
                 </div>
 
-                <div className="w-full sm:w-[220px]">
+                {statsSection!=="Annual recap"&&statsSection!=="Highlights"&&<div className="w-full sm:w-[220px]">
                   <Select
                     label="Month"
                     value={statsMonth}
                     onChange={setStatsMonth}
                     options={statsMonthOptions}
                   />
-                </div>
+                </div>}
               </div>
+<div className="ui-options flex flex-wrap">{["Overview","Annual recap","Highlights","Breakdown"].map(n=><button type="button" key={n} aria-pressed={statsSection===n} onClick={()=>setStatsSection(n)}>{n}</button>)}</div>
 
                   <details className="rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
                     <summary className="cursor-pointer select-none text-xs text-neutral-300">
@@ -6584,7 +6594,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                     </div>
                   </details>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+{statsSection==="Overview"&&(              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <StatCard
                   title="Total items"
                   value={statsItems.length.toString()}
@@ -6610,12 +6620,12 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                   value={friendsList.length.toString()}
                   sub={`Following ${friendsList.length} • Pending ${outgoingRequests.length}`}
                 />
-              </div>
-              <LibraryCharts period={statsMonth}
+              </div>) }
+{(statsSection==="Overview"||statsSection==="Annual recap")&&              <LibraryCharts annual={statsSection==="Annual recap"} period={statsMonth}
                 points={items.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating,tags:i.tags,minutes:i.type==="game" ? Math.max(0,i.hoursPlayed??0)*60 : i.type==="movie" ? Math.max(0,i.runtime??0) : i.type==="tv"||i.type==="anime" ? seriesMinutes(i) : 0,favorite:i.favorite}))}
                 filtered={statsItems.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating}))}
-              />
-              <div>
+              />}
+{statsSection==="Highlights"&&              <div>
                 <Panel
                   title="Highlights"
                   right={<span className="text-xs text-neutral-500">All-time activity</span>}
@@ -6663,9 +6673,9 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                 </Panel>
 
 
-              </div>
+              </div>}
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+{statsSection==="Breakdown"&&<>              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <Panel
                   title="Status breakdown"
                   right={<span className="text-xs text-neutral-500">{statsItems.length} total</span>}
@@ -6818,7 +6828,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                     )}
                   </div>
                 </details>
-              </Panel>
+              </Panel></>}
             </div>
           ) : null}
 
@@ -7236,65 +7246,65 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                   </div>
                 </form>
 
-                <div className="bg-neutral-950/40 p-4 sm:p-6 rounded-2xl ring-1 ring-neutral-800/80 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => pickForMe("best")}
-                        className="px-4 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
-                      >
-                        Pick something for me
-                      </button>
 
-                      <button
-                        type="button"
-                        onClick={() => pickForMe("random")}
-                        title="Random"
-                        aria-label="Random"
-                        className="px-3 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
-                      >
-                        🎲
-                      </button>
-                    </div>
 
-                    <div className="text-xs text-neutral-400">{pickStatus}</div>
-                  </div>
 
-                  {picks.length ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      {picks.map((p) => (
-                        <div
-                          key={
-                            p.provider === "tmdb"
-                              ? `tmdb:${p.tmdbType}:${p.tmdbId}`
-                              : p.provider === "anilist"
-                              ? `anilist:${p.anilistType}:${p.anilistId}`
-                              : `igdb:${p.igdbId}`
-                          }
-                        >
-                          <div className="aspect-[2/3] rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800">
-                            {p.posterUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={p.posterUrl}
-                                alt={p.title}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">
-                                No cover
-                              </div>
-                            )}
-                          </div>
-                          <div className="text-xs text-neutral-200 line-clamp-2">
-                            {p.title}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
               </div>
             </div>
           ) : null}
@@ -7302,6 +7312,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
           {/* FRIENDS PAGE */}
           {view === "friends" ? (
             <div className="ui-friends space-y-5 max-w-6xl mx-auto">
+<details onToggle={e=>showLists(e.currentTarget.open)}><summary className="cursor-pointer stack-surface rounded-xl p-3">Shared watchlists</summary>{listsOpen&&userId&&cloudLoaded&&loadedUserId===userId&&<Lists key={userId} user={userId} items={items} shared={true} friends={friendsList.map(f=>({id:f.friend_id,name:friendsNameById.get(f.friend_id)??f.friend?.username??"Friend"}))}/>}</details>
               {selectedFriendProfile ? (
                 <div className="space-y-5">
                   <button
@@ -8431,14 +8442,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
           {/* DISCOVER PAGE */}
           {view === "discover" ? (
             <div className="space-y-4 max-w-5xl mx-auto">
-              <div className="text-center sm:text-left">
-                <div className="text-lg font-semibold text-neutral-200">Discover</div>
-                <div className="text-sm text-neutral-500">
-                  Find movies and TV by genre
-                </div>
-              </div>
-
-              <Panel title="Browse TMDB">
+<div className="ui-options flex flex-wrap">{["Browse","For you","Series","Releases"].map(n=><button type="button" key={n} aria-pressed={section===n} onClick={()=>setSection(n)}>{n}</button>)}</div>
+{section==="Browse"&&(              <Panel title="Browse TMDB">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <Select
                     label="Type"
@@ -8508,7 +8513,146 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                     ))}
                   </div>
                 ) : null}
-              </Panel>
+              </Panel>)}
+{section==="For you"&&(                <div className="bg-neutral-950/40 p-4 sm:p-6 rounded-2xl ring-1 ring-neutral-800/80 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => pickForMe("best")}
+                        className="px-4 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
+                      >
+                        Find recommendations
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => pickForMe("random")}
+                        title="Random"
+                        aria-label="Random"
+                        className="px-3 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
+                      >
+                        🎲
+                      </button>
+                    </div>
+
+                    <div className="text-xs text-neutral-400">{pickStatus}</div>
+                  </div>
+
+                  {picks.length ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      {picks.map((p) => (
+                        <div
+                          key={
+                            p.provider === "tmdb"
+                              ? `tmdb:${p.tmdbType}:${p.tmdbId}`
+                              : p.provider === "anilist"
+                              ? `anilist:${p.anilistType}:${p.anilistId}`
+                              : `igdb:${p.igdbId}`
+                          }
+                        >
+                          <div className="aspect-[2/3] rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800">
+                            {p.posterUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                loading="lazy" src={p.posterUrl}
+                                alt={p.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">
+                                No cover
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-xs text-neutral-200 line-clamp-2">
+                            {p.title}
+                          </div>
+                          {p.provider==="tmdb"&&<><div className="text-xs text-neutral-400">{p.reason}</div><button className="text-sm text-emerald-300" disabled={items.some(i=>i.tmdbId===p.tmdbId&&i.tmdbType===p.tmdbType)} onClick={()=>addDiscoverItem({id:p.tmdbId,type:p.tmdbType,title:p.title,posterUrl:p.posterUrl})}>{items.some(i=>i.tmdbId===p.tmdbId&&i.tmdbType===p.tmdbType)?"In library":"+ Planned"}</button></>}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>)}
+{(section==="Series"||section==="Releases")&&<CatalogShelf key={section} items={items} add={addDiscoverItem} upcoming={section==="Releases"}/>}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             </div>
           ) : null}
 
@@ -9108,8 +9252,10 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
           {/* LIST PAGES */}
           {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" ? (
             <div className={view === "all" && boardView ? "space-y-4" : "space-y-4 max-w-5xl mx-auto"}>
+<details onToggle={e=>showLists(e.currentTarget.open)}><summary className="cursor-pointer stack-surface rounded-xl p-3">Collections</summary>{listsOpen&&userId&&cloudLoaded&&loadedUserId===userId&&<Lists key={userId} user={userId} items={items} shared={false} friends={friendsList.map(f=>({id:f.friend_id,name:friendsNameById.get(f.friend_id)??f.friend?.username??"Friend"}))}/>}</details>
               <div className="ui-filter stack-surface rounded-3xl border border-white/10 p-3 sm:p-4 space-y-3">
                   <div className="ui-library-title"><h2>{navMain.find(n=>n.key===view && view!=="all")?.label??"Library"}</h2><span aria-live="polite">{filtered.length} {filtered.length===1?"title":"titles"}</span></div>
+<details><summary className="cursor-pointer text-sm">Advanced search {minScore||maxScore||yearFilter?"· Active":""}</summary><div className="flex flex-wrap gap-3 mt-3">{[{label:"Minimum rating",v:minScore,set:setMinScore},{label:"Maximum rating",v:maxScore,set:setMaxScore},{label:"Tracked year",v:yearFilter,set:setYearFilter}].map(f=><label key={f.label} className="text-xs">{f.label}<input className="block bg-neutral-900 rounded-lg px-3 py-2 mt-1 w-32" type="number" min={0} max={f.label==="Tracked year"?9999:10} step={f.label==="Tracked year"?1:0.1} value={f.v} onChange={e=>f.set(e.target.value)}/></label>)}</div></details>
                   <div className="ui-options" role="group" aria-label="Media format">
                     {["all",...Object.keys(TYPE_LABEL)].map(kind=><button type="button" key={kind} onClick={()=>setKindFilter(kind)} aria-pressed={kindFilter===kind}>{kind==="all"?"All formats":TYPE_LABEL[kind as MediaType]}</button>)}
                   </div>
