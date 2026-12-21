@@ -6005,7 +6005,9 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     return best
       ? { title: best.title, count: Number(best.rewatchCount ?? 0) || 0 }
       : { title: "—", count: 0 };
-  }, [items, excludeTypes]); = useMemo(() => {
+  }, [items, excludeTypes]);
+
+  const yearGenreCompare = useMemo(() => {
     const now = new Date();
     const y = now.getFullYear();
     const thisYearStart = `${y}-01-01`;
