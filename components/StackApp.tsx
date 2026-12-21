@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
+import { StackMark, StackNavigation } from "./StackNavigation";
+import { LibraryCharts } from "./LibraryCharts";
 import { seriesMinutes } from "@/lib/seriesMinutes";
 import { tmdbSearch, tmdbDetails, tmdbRecommendations, tmdbDiscoverRandom, tmdbTrending, tmdbGenreList, tmdbDiscoverByGenres } from "@/lib/stackCatalog";
 import {normTitle, similarityScore, topTags} from "@/lib/stackMatching";
@@ -51,7 +53,7 @@ export type StackView =
   | "feedback"
   | "settings";
 
-const STATUSES = [
+export const STATUSES = [
   { id: "completed", label: "Completed" },
   { id: "in_progress", label: "In Progress" },
   { id: "planned", label: "Planned" },
@@ -61,7 +63,7 @@ const STATUSES = [
 type Status = (typeof STATUSES)[number]["id"];
 type FriendLibraryStatusFilter = "all" | Status;
 
-type MediaItem = {
+export type MediaItem = {
   id: string;
   title: string;
   type: MediaType;
@@ -478,7 +480,7 @@ function persistenceFingerprint(
   }
 }
 
-const TYPE_LABEL: Record<MediaType, string> = {
+export const TYPE_LABEL: Record<MediaType, string> = {
   movie: "Movie",
   tv: "TV",
   anime: "Anime",
@@ -1055,7 +1057,7 @@ type ListDisplayPreferences = {
   showTags: boolean;
 };
 
-const DEFAULT_LIST_DISPLAY: ListDisplayPreferences = {
+export const DEFAULT_LIST_DISPLAY: ListDisplayPreferences = {
   showRating: true,
   showType: true,
   showProgress: true,
@@ -1989,6 +1991,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   const [feedbackEntries, setFeedbackEntries] = useState<FeedbackEntry[]>([]);
   const [cloudExtraData, setCloudExtraData] = useState<Record<string, any>>({});
 
+  const [kindFilter,setKindFilter] = useState("all");
+  const [feedScope,setFeedScope] = useState("Everyone");
   const [query, setQuery] = useState("");
   const groupMode: GroupMode = "none";
   const [sortMode, setSortMode] = useState<SortMode>("newest");
@@ -2964,6 +2968,11 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
   /* ================= NAV ================= */
 
+  const libraryCounts = useMemo(() => {
+    const counts: Record<string,number> = {all:items.length};
+    for (const item of items) counts[item.status]=(counts[item.status]??0)+1;
+    return counts;
+  },[items]);
   const navMain = useMemo(
     () => [
       { href: "/", label: "All", key: "all" as StackView },
@@ -4739,7 +4748,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             const t = (r.title || r.name || "").trim();
 
             const posterUrl = (r as any).poster_path
-              ? `https://image.tmdb.org/t/p/w185${(r as any).poster_path}`
+              ? `https://image.tmdb.org/t/p/w342${(r as any).poster_path}`
               : undefined;
 
             return {
@@ -5320,10 +5329,12 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     }
 
     return entries
+      .filter(e => feedScope === "Everyone" || (feedScope === "Friends" ? e.id.startsWith("friend:") : e.id.startsWith("self:")))
       .filter((e) => e.date)
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       .slice(0, 50);
   }, [
+    feedScope,
     items,
     userId,
     settings.displayName,
@@ -5484,6 +5495,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
   const selectedFriendComparison = useMemo(() => {
     const friendItems = selectedFriendProfile?.items ?? [];
+    const mutualKeys = new Set(friendItems.map(i=>i.type+":"+normTitle(i.title)));
+    const mutual = items.filter(i=>!i.isPrivate && normTitle(i.title) && mutualKeys.has(i.type+":"+normTitle(i.title)));
     const friendCompletedTitles = new Set(
       friendItems
         .filter((item) => item.status === "completed")
@@ -5544,6 +5557,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     )[0]?.[0];
 
     return {
+      mutual,
       bothCompleted,
       bothPlanned,
       bothInProgress,
@@ -5650,6 +5664,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   const filtered = useMemo(() => {
     let out = items.slice();
 
+    if (kindFilter !== "all") out = out.filter(i=>i.type===kindFilter);
     if (view === "completed") out = out.filter((i) => i.status === "completed");
     if (view === "in_progress") out = out.filter((i) => i.status === "in_progress");
     if (view === "planned") out = out.filter((i) => i.status === "planned");
@@ -5676,7 +5691,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     }
 
     return sortMediaItems(out, sortMode);
-  }, [items, view, query, sortMode, favoriteOnly, tagFilter]);
+  }, [items, kindFilter, view, query, sortMode, favoriteOnly, tagFilter]);
 
   const grouped = useMemo(() => {
     if (groupMode === "none") return null;
@@ -6005,6 +6020,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   }, [items, excludeTypes]);
 
   const clearStackFilters = useCallback(() => {
+    setKindFilter("all");
     setQuery("");
     setTagFilter("all");
     setFavoriteOnly(false);
@@ -6450,12 +6466,12 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         <div
           className={[
             isWideBoard ? "max-w-[104rem]" : "max-w-6xl",
-            "relative z-10 mx-auto px-3 sm:px-6 py-5 pb-24 sm:py-6 sm:pb-6 space-y-6 min-w-0 overflow-x-hidden",
+            "ui-stack relative z-10 mx-auto px-3 sm:px-6 py-5 pb-24 sm:py-6 sm:pb-6 space-y-6 min-w-0 overflow-x-hidden",
           ].join(" ")}
         >
           {/* Header */}
           <header className="space-y-4">
-            <div className="relative overflow-hidden rounded-[2rem] stack-surface border border-white/10 shadow-2xl shadow-black/20">
+            <div className="ui-banner relative overflow-hidden rounded-[2rem] stack-surface border border-white/10 shadow-2xl shadow-black/20">
               <div
                 aria-hidden="true"
                 className="absolute inset-0 bg-cover bg-center opacity-35"
@@ -6467,21 +6483,16 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                 }}
               />
               <div className="absolute inset-0 bg-gradient-to-r from-black/72 via-black/38 to-transparent pointer-events-none" />
-              <div className="relative p-4 sm:p-6 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5">
-                <div className="min-w-0">
-                  <div className="stack-section-kicker">Media tracker</div>
-                  <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.025em] mt-1">Stack</h1>
-                  <p className="text-sm text-neutral-300/80 mt-1">Your movies, shows, anime, manga, books, and games</p>
-
-                  <div className="flex flex-wrap gap-2 mt-4">
-                    <span className="px-3 py-1.5 rounded-xl bg-black/25 border border-white/10 text-xs text-neutral-200">{items.length} items</span>
-                    <span className="px-3 py-1.5 rounded-xl bg-black/25 border border-white/10 text-xs text-neutral-200">{items.filter((item) => item.status === "completed").length} completed</span>
-                    <span className="px-3 py-1.5 rounded-xl bg-black/25 border border-white/10 text-xs text-neutral-200">{friendsList.length} friends</span>
-                  </div>
+              <div className="ui-mast relative">
+                <Link href="/" className="ui-brand" aria-label="Stack home"><StackMark/><h1>Stack</h1></Link>
+                <div className="ui-totals">
+                  <span><b>{items.length}</b> titles</span>
+                  <span><b>{libraryCounts.completed??0}</b> completed</span>
+                  <span><b>{friendsList.length}</b> friends</span>
                 </div>
 
-                <div className="flex flex-row lg:flex-col items-center lg:items-end justify-between lg:justify-end gap-2">
-                  <div className="text-xs text-neutral-400 lg:text-right">{saveStatus}</div>
+                <div className="ui-account">
+                  <div role="status">{saveStatus}</div>
                   {userId ? (
                     <button
                       type="button"
@@ -6495,66 +6506,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
               </div>
             </div>
 
-            <nav className="space-y-2" aria-label="Stack navigation">
-              <div className="flex justify-start sm:justify-center overflow-x-auto pb-1 sm:pb-0">
-                <div className="inline-flex flex-nowrap sm:flex-wrap justify-start sm:justify-center gap-[clamp(0.35rem,1.5vw,0.65rem)] rounded-3xl bg-neutral-950/55 ring-1 ring-white/10 shadow-lg shadow-black/20 px-[clamp(0.45rem,1.6vw,0.8rem)] py-[clamp(0.4rem,1.2vw,0.65rem)] max-w-[96vw] min-w-max sm:min-w-0 backdrop-blur-xl">
-                  {navMain.map((n) => (
-                    <Link
-                      key={n.href}
-                      href={n.href}
-                      className={[
-                        "px-[clamp(0.6rem,1.8vw,1rem)] py-[clamp(0.48rem,1.2vw,0.7rem)] rounded-2xl border text-[clamp(0.72rem,1.25vw,0.9rem)] transition whitespace-nowrap",
-                        view === n.key
-                          ? "bg-white/15 border-white/25 shadow-inner text-neutral-50"
-                          : "bg-white/5 border-white/10 hover:bg-white/10 text-neutral-300",
-                      ].join(" ")}
-                    >
-                      {n.label}
-                    </Link>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex justify-center">
-                <div className="flex flex-wrap justify-center gap-2 max-w-[96vw]">
-                  {navActions.map((n) => (
-                    <Link
-                      key={n.href}
-                      href={n.href}
-                      title={n.label}
-                      aria-label={n.label}
-                      className={[
-                        "h-[2.75rem] min-w-[2.75rem] px-3 items-center justify-center gap-2 rounded-2xl border transition shadow-sm touch-manipulation",
-                        n.key === "feed" || n.key === "discover" || n.key === "feedback"
-                          ? "inline-flex"
-                          : "hidden sm:inline-flex",
-                        "bg-neutral-950/50 ring-1 ring-white/5 backdrop-blur-xl",
-                        view === n.key
-                          ? "bg-white/15 border-white/25 text-neutral-50 shadow-inner"
-                          : "bg-white/5 border-white/10 hover:bg-white/10 text-neutral-300",
-                      ].join(" ")}
-                    >
-                      {n.icon === "plus" ? (
-                        <span className="text-[clamp(1.0rem,2.4vw,1.35rem)] leading-none">+</span>
-                      ) : n.icon === "pie" ? (
-                        <span className="text-[clamp(0.95rem,2.2vw,1.25rem)] leading-none">◔</span>
-                      ) : n.icon === "users" ? (
-                        <span className="text-[clamp(0.95rem,2.2vw,1.25rem)] leading-none">👥</span>
-                      ) : n.icon === "feed" ? (
-                        <span className="text-[clamp(0.95rem,2.2vw,1.25rem)] leading-none">≡</span>
-                      ) : n.icon === "discover" ? (
-                        <span className="text-[clamp(0.95rem,2.2vw,1.25rem)] leading-none">⌕</span>
-                      ) : n.icon === "feedback" ? (
-                        <span className="text-[clamp(0.95rem,2.2vw,1.25rem)] leading-none">!</span>
-                      ) : (
-                        <span className="text-[clamp(0.95rem,2.2vw,1.25rem)] leading-none">⚙</span>
-                      )}
-                      <span className="hidden lg:inline text-xs font-medium">{n.label}</span>
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            </nav>
+            <StackNavigation main={navMain} actions={navActions} view={view} counts={libraryCounts}/>
           </header>
 
           {/* STATS PAGE */}
@@ -6562,7 +6514,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             <div className="space-y-6 max-w-6xl mx-auto">
               <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 text-center sm:text-left">
                 <div>
-                  <div className="text-sm text-neutral-200 font-medium">Stats</div>
+                  <div className="text-2xl font-semibold tracking-tight">Stats</div>
                   <div className="text-xs text-neutral-500">
                     Filter:
                     <span className="text-neutral-300 ml-1">
@@ -6584,7 +6536,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <StatCard
                   title="Total items"
-                  value={items.length.toString()}
+                  value={statsItems.length.toString()}
                   sub={`${statusCounts.completed} completed`}
                 />
                 <StatCard
@@ -6608,7 +6560,10 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                   sub={`Following ${friendsList.length} • Pending ${outgoingRequests.length}`}
                 />
               </div>
-
+              <LibraryCharts period={statsMonth}
+                points={items.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating}))}
+                filtered={statsItems.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating}))}
+              />
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <Panel
                   title="Highlights"
@@ -6871,14 +6826,14 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
           {/* ADD PAGE */}
           {view === "add" ? (
-            <div className="rounded-3xl stack-accent ring-1 ring-white/10">
+            <div className="ui-add rounded-3xl stack-accent ring-1 ring-white/10">
               <div className="px-4 sm:px-6 py-6 md:px-10 md:py-10 mx-auto max-w-3xl space-y-4">
                 <div className="text-center">
                   <div className="text-2xl font-semibold tracking-tight">
                     Add to Stack
                   </div>
                   <div className="text-sm text-neutral-200/70 mt-1">
-                    Auto-fill: Movie/TV (TMDB) • Game (IGDB) • Anime/Manga (AniList).
+                    Search for a title or enter your own.
                   </div>
                 </div>
 
@@ -6903,6 +6858,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                       ) : null}
 
                       <input
+                        aria-label="Title"
                         value={form.title || ""}
                         onChange={(e) => {
                           const v = e.target.value;
@@ -6978,7 +6934,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                                     : "hover:bg-white/5",
                                 ].join(" ")}
                               >
-                                <div className="w-8 h-10 rounded-lg bg-neutral-900 border border-neutral-800 overflow-hidden shrink-0">
+                                <div className="w-10 h-[60px] rounded-lg bg-neutral-900 border border-neutral-800 overflow-hidden shrink-0">
                                   {s.posterUrl ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img
@@ -7025,7 +6981,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                             (form.posterUrl || "").trim()) as string
                         }
                         alt="Poster"
-                        className="w-12 h-16 rounded-lg object-cover bg-neutral-900"
+                        className="w-20 h-[120px] rounded-lg object-cover bg-neutral-900"
                       />
                       <div className="text-xs text-neutral-400">
                         Cover loaded • Tags:{" "}
@@ -7107,10 +7063,11 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                       onChange={setRatingText}
                       placeholder="—"
                       pattern={/^\d{0,2}(\.\d{0,1})?$/}
-                      helper="Rate the show."
+                        helper="Optional"
                     />
                   </div>
 
+                    <details className="ui-fold"><summary>Progress, date and rewatches</summary><div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <TextNumberInput
                       label="Progress current (optional)"
@@ -7140,10 +7097,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                     />
                   </div>
 
-                  <div className="h-px bg-white/10 mt-2" />
-                  <div className="text-xs text-neutral-400 font-medium">Details</div>
-                  <div className="h-px bg-white/10 mt-2" />
-                  <div className="text-xs text-neutral-400 font-medium">Progress</div>
+
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Text
@@ -7215,6 +7169,8 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                     </label>
                   </div>
 
+                    </div></details>
+                    <details className="ui-fold"><summary>Tags, friends and notes</summary><div className="space-y-4">
                   <TagEditor
                     autoTags={autoTags}
                     manualTags={manualTags}
@@ -7263,6 +7219,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                     placeholder="Anything you want to remember"
                   />
 
+                    </div></details>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <button
                       type="submit"
@@ -7346,7 +7303,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
           {/* FRIENDS PAGE */}
           {view === "friends" ? (
-            <div className="space-y-5 max-w-6xl mx-auto">
+            <div className="ui-friends space-y-5 max-w-6xl mx-auto">
               {selectedFriendProfile ? (
                 <div className="space-y-5">
                   <button
@@ -7452,6 +7409,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                         key={tab.id}
                         type="button"
                         onClick={() => setFriendProfileMobileTab(tab.id)}
+                        aria-pressed={friendProfileMobileTab===tab.id}
                         className={[
                           "min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm transition",
                           friendProfileMobileTab === tab.id
@@ -7783,6 +7741,11 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                             sub="visible library"
                           />
                         </div>
+                    <details className="ui-fold mt-3"><summary>Shared titles ({selectedFriendComparison.mutual.length})</summary>
+                      <div className="ui-mutual">{selectedFriendComparison.mutual.map(i=><span key={i.id}>{i.title} <small>{TYPE_LABEL[i.type]}</small></span>)}
+                        {!selectedFriendComparison.mutual.length && <p>No shared visible titles yet.</p>}
+                      </div>
+                    </details>
                       </Panel>
 
                       <Panel title="Their Stack">
@@ -8428,14 +8391,18 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                 </button>
               </div>
 
+                <div className="ui-options" role="group" aria-label="Activity source">
+                  {["Everyone","Friends","Me"].map(scope=><button type="button" key={scope} onClick={()=>setFeedScope(scope)} aria-pressed={scope===feedScope}>{scope}</button>)}
+                </div>
               <Panel title="Latest activity" right={<span className="text-xs text-neutral-500">{friendActivityStatus}</span>}>
                 <div className="space-y-2">
                   {activityFeed.length ? (
                     activityFeed.map((a) => (
-                      <div key={a.id} className="rounded-2xl bg-neutral-950/80 border border-white/10 px-3 py-3 shadow-sm">
+                      <div key={a.id} className="ui-event rounded-2xl bg-neutral-950/80 border border-white/10 px-3 py-3 shadow-sm">
+                        <span className="ui-initials" aria-hidden="true">{friendInitials(a.actorName)}</span>
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="text-sm text-neutral-200 truncate">
+                            <div className="text-sm text-neutral-200 break-words">
                               <span className="font-medium">{a.actorName}</span>{" "}
                               {a.status === "completed"
                                 ? "completed"
@@ -9143,8 +9110,12 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
           {/* LIST PAGES */}
           {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" ? (
             <div className={view === "all" && boardView ? "space-y-4" : "space-y-4 max-w-5xl mx-auto"}>
-              <div className="stack-surface rounded-3xl border border-white/10 p-3 sm:p-4 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div className="ui-filter stack-surface rounded-3xl border border-white/10 p-3 sm:p-4 space-y-3">
+                  <div className="ui-library-title"><h2>{navMain.find(n=>n.key===view && view!=="all")?.label??"Library"}</h2><span aria-live="polite">{filtered.length} {filtered.length===1?"title":"titles"}</span></div>
+                  <div className="ui-options" role="group" aria-label="Media format">
+                    {["all",...Object.keys(TYPE_LABEL)].map(kind=><button type="button" key={kind} onClick={()=>setKindFilter(kind)} aria-pressed={kindFilter===kind}>{kind==="all"?"All formats":TYPE_LABEL[kind as MediaType]}</button>)}
+                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_220px] gap-3 items-end">
                 <label className="block">
                   <div className="text-xs text-neutral-400 mb-1">Search</div>
                   <input
@@ -9218,7 +9189,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
               {filtered.length === 0 ? (
                 <EmptyState
                   title="No items match this view"
-                  message="Try clearing search, tag, or favorite filters, or add something new to your Stack."
+                  message="Try clearing search, format, tag, or favorite filters, or add something new to your Stack."
                 />
               ) : null}
 
@@ -9318,7 +9289,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
             </div>
           ) : null}
 
-          <footer className="pt-6 text-xs text-neutral-500">Save</footer>
+          <footer className="pt-3 text-xs text-neutral-400" aria-label="Save status">{saveStatus}</footer>
         </div>
 
         {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" && mobileFiltersOpen ? (
@@ -9380,31 +9351,10 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
           </div>
         ) : null}
 
-        <nav className="sm:hidden fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-neutral-950/90 backdrop-blur-xl px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]" aria-label="Mobile Stack navigation">
-          <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
-            {[
-              { href: "/", label: "All", key: "all" as StackView },
-              { href: "/add", label: "Add", key: "add" as StackView },
-              { href: "/friends", label: "Friends", key: "friends" as StackView },
-              { href: "/stats", label: "Stats", key: "stats" as StackView },
-              { href: "/settings", label: "Settings", key: "settings" as StackView },
-            ].map((n) => (
-              <Link
-                key={n.href}
-                href={n.href}
-                className={[
-                  "min-h-[46px] rounded-2xl grid place-items-center px-1 text-[11px] border transition",
-                  view === n.key ? "bg-white/15 border-white/25 text-neutral-50" : "bg-white/5 border-white/10 text-neutral-300",
-                ].join(" ")}
-              >
-                {n.label}
-              </Link>
-            ))}
-          </div>
-        </nav>
+          <StackNavigation mobile main={navMain} actions={navActions} view={view} counts={libraryCounts}/>
 
         {undoState ? (
-          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50">
+          <div className="fixed bottom-24 sm:bottom-4 left-1/2 -translate-x-1/2 z-50">
             <div className="flex items-center gap-3 rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl px-4 py-3">
               <div className="text-sm text-neutral-200">
                 Deleted <span className="font-semibold">{undoState.item.title}</span>
@@ -9446,7 +9396,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
 /* ================= BOARD VIEW ================= */
 
-function BoardView({
+export function BoardView({
   items,
   onDelete,
   onUpdate,
@@ -9466,9 +9416,9 @@ function BoardView({
   }, [items]);
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-6">
+    <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-4">
       {STATUSES.map((s) => (
-        <StatusColumn key={s.id} status={s.id} title={s.label}>
+        <StatusColumn key={s.id} status={s.id} title={s.label+" · "+byStatus[s.id].length}>
           <div className="space-y-3">
             {byStatus[s.id].map((i) => (
               <CardDraggable key={i.id} item={i} onDelete={() => onDelete(i.id)} onUpdate={(p) => onUpdate(i.id, p)} friendsById={friendsById} ratingFormat={ratingFormat} />
@@ -9488,7 +9438,7 @@ function StatusColumn({ status, title, children }: { status: Status; title: stri
     <section
       ref={setNodeRef}
       className={[
-        "rounded-2xl ring-1 shadow-sm p-5 min-h-[340px]",
+        "rounded-2xl ring-1 shadow-sm p-3 min-h-[120px]",
         isOver ? "ring-emerald-500/40 bg-emerald-500/5" : "ring-neutral-800/80 bg-neutral-900/40",
       ].join(" ")}
     >
@@ -9498,7 +9448,7 @@ function StatusColumn({ status, title, children }: { status: Status; title: stri
   );
 }
 
-function MediaPosterGrid({
+export function MediaPosterGrid({
   items,
   onDelete,
   onUpdate,
@@ -9581,6 +9531,7 @@ function MediaPosterCard({
           {poster ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              loading="lazy" decoding="async"
               src={poster}
               alt={item.title}
               className="w-full h-full object-cover transition duration-300 group-hover:scale-[1.025]"
@@ -9698,7 +9649,7 @@ function MediaPosterCard({
 
 /* ================= MAL ROW ================= */
 
-function MALRow({
+export function MALRow({
   item,
   onDelete,
   onUpdate,
@@ -9874,7 +9825,7 @@ function MALRow({
             >
               {displayPoster ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">No cover</div>
               )}
@@ -10175,7 +10126,7 @@ function MALRow({
           >
             {displayPoster ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+              <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">No cover</div>
             )}
@@ -10638,7 +10589,7 @@ function CardDraggable({
             >
               {displayPoster ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">—</div>
               )}
@@ -11019,7 +10970,7 @@ function MediaItemDetailModal({
             <div className="w-36 sm:w-full max-w-[190px] mx-auto sm:mx-0 aspect-[2/3] rounded-2xl overflow-hidden bg-neutral-900 border border-white/10 shadow-lg shadow-black/20">
               {displayPoster ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-xs text-neutral-600">
                   No cover
@@ -11173,6 +11124,7 @@ function MediaItemDetailModal({
                   )}
                 </div>
 
+                <details className="ui-fold"><summary>Notes and tags</summary><div className="space-y-3">
                 <label className="block">
                   <div className="text-xs text-neutral-500 mb-1">Notes</div>
                   <textarea
@@ -11196,6 +11148,7 @@ function MediaItemDetailModal({
                     Separate tags with commas.
                   </div>
                 </label>
+                </div></details>
               </>
             ) : (
               <>
@@ -11438,7 +11391,7 @@ function FriendReadOnlyCard({
             >
               {displayPoster ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+                <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">—</div>
               )}
@@ -11552,7 +11505,7 @@ function FriendReadOnlyRow({
           >
             {displayPoster ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
+              <img loading="lazy" decoding="async" src={displayPoster} alt={item.title} className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">No cover</div>
             )}
