@@ -3655,6 +3655,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
         error = retry.error;
       }
 
+      if (options?.background && versionRef.current?.user === uidStr && versionRef.current.stamp === data.updated_at) return;
       const raw = data.data as unknown;
       const rawObj =
         raw && typeof raw === "object" && raw !== null && !Array.isArray(raw)
@@ -3718,7 +3719,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       setSaveStatus(
         parsedItems.length === 0 && localBackupCount > 0
           ? `Loaded empty cloud library. A ${localBackupCount}-item local backup was preserved and was not applied automatically.`
-          : "Loaded"
+          : options?.background ? "Synced changes from another device" : "Loaded"
       );
     },
     [loadLocalBackup, saveLocalBackup, applyLoadedSettings]
@@ -4077,10 +4078,35 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
       if (document.visibilityState === "visible") reloadFromCloud();
     };
 
+    // Check only the account version while visible; never pull over a draft.
+    let checking = false;
+    let disposed = false;
+    const checkVersion = async () => {
+      if (checking || disposed || document.visibilityState !== "visible" ||
+          activeAuthUserRef.current !== userId || savePendingCountRef.current > 0) return;
+      const version = versionRef.current;
+      if (!version || version.user !== userId) return;
+      checking = true;
+      try {
+        const { data, error } = await supabase.from("media_items")
+          .select("updated_at").eq("user_id", userId).maybeSingle();
+        if (disposed || error || !data || versionRef.current !== version ||
+            activeAuthUserRef.current !== userId || savePendingCountRef.current > 0) return;
+        if (data.updated_at === version.stamp) return;
+        if (cloudDirtyRef.current) {
+          setSaveStatus("Changes detected on another device. Export your local edits before reloading.");
+        } else {
+          await loadCloud(userId, { background: true });
+        }
+      } finally { checking = false; }
+    };
+    const interval = window.setInterval(() => { void checkVersion().catch(() => {}); }, 60000);
     window.addEventListener("focus", reloadFromCloud);
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      disposed = true;
+      window.clearInterval(interval);
       window.removeEventListener("focus", reloadFromCloud);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -5734,13 +5760,9 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
   }, [items]);
 
   const statsItems = useMemo(() => {
-    if (statsMonth === "all") return items;
-
-    return items.filter((i) => {
-      const key = timelineDateForItem(i).slice(0, 7);
-      return key === statsMonth;
-    });
-  }, [items, statsMonth]);
+    return items.filter((i) => !excludeTypes.has(i.type) &&
+      (statsMonth === "all" || timelineDateForItem(i).slice(0, 7) === statsMonth));
+  }, [items, statsMonth, excludeTypes]);
 
   const statusCounts = useMemo(() => {
     const base: Record<Status, number> = {
@@ -5973,7 +5995,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
 
   const mostRewatchedItem = useMemo(() => {
     const best = items
-      .filter((i) => (Number(i.rewatchCount ?? 0) || 0) > 0)
+      .filter((i) => !excludeTypes.has(i.type) && (Number(i.rewatchCount ?? 0) || 0) > 0)
       .slice()
       .sort(
         (a, b) =>
@@ -5983,9 +6005,7 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
     return best
       ? { title: best.title, count: Number(best.rewatchCount ?? 0) || 0 }
       : { title: "—", count: 0 };
-  }, [items]);
-
-  const yearGenreCompare = useMemo(() => {
+  }, [items, excludeTypes]); = useMemo(() => {
     const now = new Date();
     const y = now.getFullYear();
     const thisYearStart = `${y}-01-01`;
@@ -6533,145 +6553,10 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                <StatCard
-                  title="Total items"
-                  value={statsItems.length.toString()}
-                  sub={`${statusCounts.completed} completed`}
-                />
-                <StatCard
-                  title="Completed"
-                  value={totalCompleted.toString()}
-                  sub="(after excludes)"
-                />
-                <StatCard
-                  title="Time watched"
-                  value={`${(totalRuntimeMinutesCompleted / 60).toFixed(1)}h`}
-                  sub={`${totalRuntimeMinutesCompleted} min`}
-                />
-                <StatCard
-                  title="Rewatches"
-                  value={`${rewatchTotals.rewatches}`}
-                  sub={`${rewatchTotals.itemsRewatched} items`}
-                />
-                <StatCard
-                  title="Friends"
-                  value={friendsList.length.toString()}
-                  sub={`Following ${friendsList.length} • Pending ${outgoingRequests.length}`}
-                />
-              </div>
-              <LibraryCharts period={statsMonth}
-                points={items.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating}))}
-                filtered={statsItems.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating}))}
-              />
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <Panel
-                  title="Highlights"
-                  right={<span className="text-xs text-neutral-500">Quick stats</span>}
-                >
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <MiniStat
-                      label="Best month"
-                      value={`${bestMonth.label}`}
-                      sub={`${bestMonth.count} completed`}
-                    />
-                    <MiniStat
-                      label="Current streak"
-                      value={`${completionStreak.current} days`}
-                      sub={`Longest: ${completionStreak.longest}`}
-                    />
-                    <MiniStat
-                      label="Top game"
-                      value={gameHoursStats.topGameTitle}
-                      sub={`${gameHoursStats.topGameHours.toFixed(1)}h`}
-                    />
-                    <MiniStat
-                      label="Avg game hours"
-                      value={`${gameHoursStats.avgHours.toFixed(1)}h`}
-                      sub={`Total: ${gameHoursStats.totalHours.toFixed(1)}h`}
-                    />
-                  </div>
-
-                  <div className="mt-4 grid grid-cols-1 gap-2">
-                    <MiniStat
-                      label={`Top genre this year (${yearGenreCompare.year})`}
-                      value={yearGenreCompare.thisYearTop.tag}
-                      sub={`${yearGenreCompare.thisYearTop.count}`}
-                    />
-                    <MiniStat
-                      label={`Top genre last year (${yearGenreCompare.year - 1})`}
-                      value={yearGenreCompare.lastYearTop.tag}
-                      sub={`${yearGenreCompare.lastYearTop.count}`}
-                    />
-                    <MiniStat
-                      label="Most rewatched"
-                      value={mostRewatchedItem.title}
-                      sub={`${mostRewatchedItem.count}`}
-                    />
-                  </div>
-                </Panel>
-
-                <Panel
-                  title="Monthly completions"
-                  right={<span className="text-xs text-neutral-500">Last 12 months</span>}
-                  className="lg:col-span-2 flex flex-col"
-                >
-                  <div className="flex-1 flex items-end">
-                    <div className="flex items-end gap-2 w-full">
-                      {monthlyCompleted.months.map((m) => {
-                        const h = Math.round((m.count / monthlyCompleted.max) * 96);
-                        return (
-                          <div key={m.key} className="flex-1 min-w-[18px] text-center">
-                            <div
-                              className="rounded-lg bg-white/10 border border-white/10 mx-auto"
-                              style={{ height: `${Math.max(6, h)}px` }}
-                              title={`${m.key}: ${m.count}`}
-                            />
-                            <div className="text-[10px] text-neutral-500 mt-2">{m.label}</div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div className="text-xs text-neutral-500 mt-3">
-                    Uses <span className="text-neutral-400">date watched</span> if set;
-                    otherwise <span className="text-neutral-400">created date</span>.
-                  </div>
-                </Panel>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <Panel
-                  title="Status breakdown"
-                  right={<span className="text-xs text-neutral-500">{items.length} total</span>}
-                >
-                  <div className="space-y-2 text-sm">
-                    <BarRow
-                      label="Completed"
-                      value={statusCounts.completed}
-                      total={items.length || 1}
-                    />
-                    <BarRow
-                      label="In Progress"
-                      value={statusCounts.in_progress}
-                      total={items.length || 1}
-                    />
-                    <BarRow
-                      label="Planned"
-                      value={statusCounts.planned}
-                      total={items.length || 1}
-                    />
-                    <BarRow
-                      label="Dropped"
-                      value={statusCounts.dropped}
-                      total={items.length || 1}
-                    />
-                  </div>
-
-                  <details className="mt-4 rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
+                  <details className="rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
                     <summary className="cursor-pointer select-none text-xs text-neutral-300">
-                      Exclude types (affects all stats)
-                      <span className="text-neutral-500"> — click to expand</span>
+                      Filter media types
+                      <span className="text-neutral-500"></span>
                     </summary>
 
                     <div className="text-xs text-neutral-400 mt-3">Toggle types:</div>
@@ -6696,6 +6581,117 @@ export default function StackApp({ view = "all" }: { view?: StackView }) {
                       ))}
                     </div>
                   </details>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <StatCard
+                  title="Total items"
+                  value={statsItems.length.toString()}
+                  sub={`${statusCounts.completed} completed`}
+                />
+                <StatCard
+                  title="Completed"
+                  value={totalCompleted.toString()}
+                  sub="In selected period"
+                />
+                <StatCard
+                  title="Logged time"
+                  value={`${(totalRuntimeMinutesCompleted / 60).toFixed(1)}h`}
+                  sub={`${totalRuntimeMinutesCompleted} min`}
+                />
+                <StatCard
+                  title="Rewatches"
+                  value={`${rewatchTotals.rewatches}`}
+                  sub={`${rewatchTotals.itemsRewatched} items`}
+                />
+                <StatCard
+                  title="Friends"
+                  value={friendsList.length.toString()}
+                  sub={`Following ${friendsList.length} • Pending ${outgoingRequests.length}`}
+                />
+              </div>
+              <LibraryCharts period={statsMonth}
+                points={items.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating,tags:i.tags,minutes:i.type==="game" ? Math.max(0,i.hoursPlayed??0)*60 : i.type==="movie" ? Math.max(0,i.runtime??0) : i.type==="tv"||i.type==="anime" ? seriesMinutes(i) : 0,favorite:i.favorite}))}
+                filtered={statsItems.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating}))}
+              />
+              <div>
+                <Panel
+                  title="Highlights"
+                  right={<span className="text-xs text-neutral-500">All-time activity</span>}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <MiniStat
+                      label="Best month (last 12 months)"
+                      value={`${bestMonth.label}`}
+                      sub={`${bestMonth.count} completed`}
+                    />
+                    <MiniStat
+                      label="Current streak"
+                      value={`${completionStreak.current} days`}
+                      sub={`Longest: ${completionStreak.longest}`}
+                    />
+                    <MiniStat
+                      label="Top game"
+                      value={gameHoursStats.topGameTitle}
+                      sub={`${gameHoursStats.topGameHours.toFixed(1)}h`}
+                    />
+                    <MiniStat
+                      label="Avg game hours"
+                      value={`${gameHoursStats.avgHours.toFixed(1)}h`}
+                      sub={`Total: ${gameHoursStats.totalHours.toFixed(1)}h`}
+                    />
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <MiniStat
+                      label={`Top genre this year (${yearGenreCompare.year})`}
+                      value={yearGenreCompare.thisYearTop.tag}
+                      sub={`${yearGenreCompare.thisYearTop.count}`}
+                    />
+                    <MiniStat
+                      label={`Top genre last year (${yearGenreCompare.year - 1})`}
+                      value={yearGenreCompare.lastYearTop.tag}
+                      sub={`${yearGenreCompare.lastYearTop.count}`}
+                    />
+                    <MiniStat
+                      label="Most rewatched (all time)"
+                      value={mostRewatchedItem.title}
+                      sub={`${mostRewatchedItem.count}`}
+                    />
+                  </div>
+                </Panel>
+
+
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <Panel
+                  title="Status breakdown"
+                  right={<span className="text-xs text-neutral-500">{statsItems.length} total</span>}
+                >
+                  <div className="space-y-2 text-sm">
+                    <BarRow
+                      label="Completed"
+                      value={statusCounts.completed}
+                      total={statsItems.length || 1}
+                    />
+                    <BarRow
+                      label="In Progress"
+                      value={statusCounts.in_progress}
+                      total={statsItems.length || 1}
+                    />
+                    <BarRow
+                      label="Planned"
+                      value={statusCounts.planned}
+                      total={statsItems.length || 1}
+                    />
+                    <BarRow
+                      label="Dropped"
+                      value={statusCounts.dropped}
+                      total={statsItems.length || 1}
+                    />
+                  </div>
+
+
                 </Panel>
 
                 <Panel title="Genres (completed)" className="lg:col-span-2">
