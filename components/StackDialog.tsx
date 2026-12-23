@@ -21,6 +21,9 @@ export default function StackDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
 
+  const backdropStart = useRef<{ x: number; y: number } | null>(null);
+  const cancelFromEscape = useRef(false);
+
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -29,6 +32,8 @@ export default function StackDialog({
     let restingHeight = 0;
     let restingWidth = 0;
     let frame = 0;
+    let typingSince = 0;
+    let previousHeight = 0;
     let timers: number[] = [];
     let wasTyping = false;
     let releaseTimer = 0;
@@ -37,6 +42,7 @@ export default function StackDialog({
     const syncViewport = () => {
       const inputFocused = dialog.contains(document.activeElement) && isTypingControl(document.activeElement);
       const typing = installed && (inputFocused || (wasTyping && Date.now() < keepTypingUntil));
+      if (typing && !wasTyping) typingSince = Date.now();
       const metrics = {
         innerWidth: window.innerWidth,
         innerHeight: window.innerHeight,
@@ -60,7 +66,7 @@ export default function StackDialog({
         }
       }
       const bounds = installed
-        ? installedViewportBounds(metrics, { typing, restingHeight })
+        ? installedViewportBounds(metrics, { typing, restingHeight: Date.now() - typingSince >= 400 ? restingHeight : 0 })
         : {
           height: viewport?.height ?? window.innerHeight,
           width: viewport?.width ?? window.innerWidth,
@@ -73,6 +79,18 @@ export default function StackDialog({
       dialog.style.setProperty("--stack-visual-width", `${bounds.width}px`);
       dialog.style.setProperty("--stack-visual-top", `${bounds.top}px`);
       dialog.style.setProperty("--stack-visual-left", `${bounds.left}px`);
+      if (installed && typing && inputFocused && bounds.height !== previousHeight) {
+        const field = document.activeElement;
+        const body = field?.closest(".stack-dialog-body");
+        if (field && body && body.clientHeight > 0) {
+          const box = body.getBoundingClientRect();
+          const rect = field.getBoundingClientRect();
+          if (rect.bottom < box.top || rect.top > box.bottom - 24) {
+            body.scrollTop += rect.top - box.top - 12;
+          }
+        }
+      }
+      previousHeight = bounds.height;
       wasTyping = typing;
     };
 
@@ -128,12 +146,26 @@ export default function StackDialog({
       ref={ref}
       className={sheet ? "stack-dialog stack-dialog-sheet" : "stack-dialog"}
       aria-label={label}
+      onKeyDown={(e) => { cancelFromEscape.current = e.key === "Escape"; }}
+      onKeyUp={() => { cancelFromEscape.current = false; }}
+      onPointerDownCapture={(e) => {
+        cancelFromEscape.current = false;
+        backdropStart.current = e.target === e.currentTarget &&
+          e.currentTarget.dataset.stackTyping !== "1" && e.isPrimary && e.button === 0
+          ? { x: e.clientX, y: e.clientY } : null;
+      }}
+      onPointerCancel={() => { backdropStart.current = null; }}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        if (e.currentTarget.dataset.stackIosApp !== "1" || cancelFromEscape.current) onClose();
+        cancelFromEscape.current = false;
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        // iOS can retarget a field tap to the backdrop as the keyboard opens.
+        const start = backdropStart.current;
+        backdropStart.current = null;
+        if (start && e.target === e.currentTarget &&
+            Math.hypot(e.clientX - start.x, e.clientY - start.y) < 10) onClose();
         e.stopPropagation();
       }}
     >
