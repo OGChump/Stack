@@ -4041,10 +4041,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         return;
       }
 
-      // A fresh browser tab/session must explicitly confirm the verified
-      // Supabase identity once before any library data is loaded. Normal route
-      // navigation in the same tab remains seamless via sessionStorage.
-      if (sessionConfirmedUid !== nextUid) {
+      // Only reuse confirmation for the current Supabase account. A different
+      // remembered account takes precedence over stale per-tab state.
+      const confirmedUid = rememberedUid || sessionConfirmedUid;
+      if (confirmedUid !== nextUid) {
         setPendingAuthUser({
           id: nextUid,
           email: nextEmail,
