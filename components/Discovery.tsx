@@ -7,6 +7,9 @@ import {
   matches,
   rank,
   weight,
+  nextEight,
+  standby,
+  titleKey,
   type Result,
   type Kind,
 } from "@/lib/discovery";
@@ -44,7 +47,7 @@ type Book = {
   first_publish_year?: number;
   publish_date?: string[];
 };
-const key = (r: Result) => r.type + (r.bookKey || r.id);
+const key = (r: Result) => r.type + (r.bookKey || r.id || titleKey(r));
 const control =
   "bg-neutral-900 border border-white/15 rounded-xl px-3 py-2 w-full text-base min-h-11";
 export default function Discovery({
@@ -74,22 +77,176 @@ export default function Discovery({
   const [rows, show] = useState<Result[]>([]),
     [status, message] = useState(""),
     [busy, loading] = useState(false);
+  const catalogPage = useRef(1);
+  const cache = useRef(new Map<string, Result[]>());
+  const pool = useRef<Result[]>([]);
+  const [available, setAvailable] = useState<Result[]>([]);
   const history = useRef(new Set<string>());
+  const [extras, extra] = useState<Result[]>([]);
+  const usedExtra = useRef(new Set<string>());
+  const [dice, die] = useState<Kind | "all">("all");
+  const [hint, tell] = useState("");
+  const [caption, label] = useState("");
+  const oldRound = useRef(round);
+  useEffect(() => {
+    if (picks && round !== oldRound.current) {
+      turn((n) => Math.min(500, Math.max(cache.current.size, n) + 1));
+      oldRound.current = round;
+    }
+  }, [round, picks]);
+  const extraPage = useRef(2);
+  const activeExtra = useRef<AbortController | null>(null);
+  const [rolling, setRolling] = useState(false);
+  useEffect(() => {
+    activeExtra.current?.abort();
+    setRolling(false);
+    return () => activeExtra.current?.abort();
+  }, [page, kind, similar, dice]);
+  async function more(random: boolean) {
+    const uniqueTitles = new Set<string>();
+    const accept = (rows: Result[]) =>
+      rows.filter(
+        (r) =>
+          (random
+            ? dice === "all" || dice === r.type
+            : r.type === "movie" || r.type === "tv") &&
+          !history.current.has(titleKey(r)) &&
+          !usedExtra.current.has(titleKey(r)) &&
+          !items.some((i) => matches(i, r)) &&
+          !uniqueTitles.has(titleKey(r)) &&
+          uniqueTitles.add(titleKey(r)),
+      );
+    let eligible = accept(available);
+    if (
+      (!random && eligible.length < 8) ||
+      (random && !eligible.length && (dice === "movie" || dice === "tv"))
+    ) {
+      const controller = new AbortController();
+      activeExtra.current = controller;
+      setRolling(true);
+      tell("Finding new titles…");
+      try {
+        const { data } = await supabase.auth.getSession();
+        const next = Math.max(catalogPage.current, extraPage.current);
+        extraPage.current = next + 1;
+        const formats: Kind[] =
+          random && dice !== "all" ? [dice] : ["movie", "tv"];
+        const found = await Promise.all(
+          formats.map(async (type) => {
+            try {
+              const res = await fetch(
+                "/api/stack-catalog/discover/" +
+                  type +
+                  "?page=" +
+                  next +
+                  "&lte=" +
+                  day(0),
+                {
+                  headers: {
+                    Authorization: "Bearer " + data.session?.access_token,
+                  },
+                  signal: AbortSignal.any([
+                    controller.signal,
+                    AbortSignal.timeout(5500),
+                  ]),
+                },
+              );
+              if (!res.ok) return [];
+              const json = await res.json();
+              return (json.results as Movie[]).map((m): Result => ({
+                type,
+                id: m.id,
+                title: m.name || m.title || "Untitled",
+                date: m.release_date || m.first_air_date,
+                posterUrl: m.poster_path
+                  ? "https://image.tmdb.org/t/p/w342" + m.poster_path
+                  : undefined,
+              }));
+            } catch {
+              return [];
+            }
+          }),
+        );
+        if (controller.signal.aborted) return;
+        const fresh = accept(found.flat());
+        eligible = eligible.concat(fresh);
+        setAvailable((old) => old.concat(fresh));
+      } catch {
+        if (controller.signal.aborted) return;
+      } finally {
+        if (!controller.signal.aborted) setRolling(false);
+      }
+    }
+    if (!eligible.length) {
+      extra([]);
+      tell("No unseen matches left. Try the next page.");
+      return;
+    }
+    const batch = random
+      ? [eligible[Math.floor(Math.random() * eligible.length)]]
+      : eligible.slice(0, 8);
+    batch.forEach((r) => usedExtra.current.add(titleKey(r)));
+    extra(batch);
+    tell("");
+    label(random ? "Random pick" : "More movie & TV picks");
+  }
   const latest = useRef(items);
   useEffect(() => {
     latest.current = items;
   }, [items]);
   useEffect(() => {
     history.current.clear();
+    cache.current.clear();
+    catalogPage.current = 1;
+    extraPage.current = 2;
+    pool.current = [];
+    usedExtra.current.clear();
+    setAvailable([]);
     turn(1);
   }, [kind, sort, from, to, genre, period, similar]);
   useEffect(() => {
+    extra([]);
+    tell("");
+    const cached = cache.current.get(String(page));
+    if (cached) {
+      show(cached);
+      message("");
+      loading(false);
+      return;
+    }
+    function take(list: MediaItem[], focus?: MediaItem) {
+      const chosen = pool.current.filter(
+        (r) =>
+          (kind === "all" || r.type === kind) &&
+          !usedExtra.current.has(titleKey(r)),
+      );
+      const seen = new Set(history.current);
+      const batch = nextEight(rank(chosen, list, focus), seen, kind === "all");
+      if (batch.length === 8) {
+        history.current = seen;
+        cache.current.set(String(page), batch);
+        show(batch);
+        message("");
+        loading(false);
+        return true;
+      }
+      return false;
+    }
+    if (
+      picks &&
+      take(
+        latest.current,
+        latest.current.find((i) => i.id === similar),
+      )
+    )
+      return;
     const controller = new AbortController();
     const signal = controller.signal;
     async function run() {
       const list = latest.current,
         focus = list.find((i) => i.id === similar);
       const today = day(0);
+      const requestPage = picks ? catalogPage.current : page;
       const gte = releases
         ? day(period === "next" ? 0 : -90)
         : (from || "1870") + "-01-01";
@@ -107,7 +264,10 @@ export default function Discovery({
       async function get(url: string, init: RequestInit = {}) {
         const res = await fetch(url, {
           ...init,
-          signal: AbortSignal.any([signal, AbortSignal.timeout(13000)]),
+          signal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(picks ? 5500 : 12000),
+          ]),
         });
         if (!res.ok) throw Error();
         return res.json();
@@ -120,13 +280,10 @@ export default function Discovery({
         const params = new URLSearchParams({
           gte,
           lte,
-          page: String(page),
+          page: String(requestPage),
           sort_by: sort,
         });
         if (type === "movie" || type === "tv") {
-          const names: Genre[] =
-            (await tmdb("genre/" + type + "/list")).genres || [];
-          if (!signal.aborted && kind === type) options(names);
           if (genre && type === kind) params.set("with_genres", genre);
           function cards(data: Movie[], reason?: string): Result[] {
             return data.map((r) => ({
@@ -149,19 +306,25 @@ export default function Discovery({
             )
             .sort((a, b) => weight(b) - weight(a));
           const seed = seeds[round % seeds.length];
-          const rec =
+          const [meta, rec, res] = await Promise.all([
+            tmdb("genre/" + type + "/list").catch(() => null),
             picks && seed
-              ? await tmdb(type + "/" + seed.tmdbId + "/recommendations").catch(
+              ? tmdb(type + "/" + seed.tmdbId + "/recommendations").catch(
                   () => null,
                 )
-              : null;
-          const res = await tmdb("discover/" + type + "?" + params);
+              : null,
+            tmdb("discover/" + type + "?" + params).catch(() => null),
+          ]);
+          const names: Genre[] = meta?.genres || [];
+          if (!signal.aborted && kind === type) options(names);
+          if (!res && !rec) throw Error();
           return [
             ...(rec ? cards(rec.results, "Similar to " + seed.title) : []),
-            ...cards(res.results),
+            ...cards(res?.results || []),
           ];
         }
         if (type === "game") {
+          if (gte < "1970-01-01") params.set("gte", "1970-01-01");
           const data = await get(
             "/api/igdb/search?" + params + "&sort=" + sort,
           );
@@ -190,9 +353,11 @@ export default function Discovery({
               " TO " +
               lte.slice(0, 4) +
               "]",
-            fields: "key,title,subject,cover_i,first_publish_year,publish_date",
+            fields: releases
+              ? "key,title,subject,cover_i,first_publish_year,publish_date"
+              : "key,title,subject,cover_i,first_publish_year",
             limit: releases ? "100" : "30",
-            page: String(page),
+            page: String(requestPage),
             sort:
               sort === "newest"
                 ? "new"
@@ -200,6 +365,11 @@ export default function Discovery({
                   ? "rating"
                   : "readinglog",
           });
+          if (picks) {
+            q.set("q", "language:eng AND subject:fiction");
+            q.set("sort", "readinglog");
+            q.set("limit", "40");
+          }
           const data = await get("https://openlibrary.org/search.json?" + q);
           return data.docs.map((b: Book) => {
             const stamp = (b.publish_date || [])
@@ -224,7 +394,7 @@ export default function Discovery({
           });
         }
         const variables = {
-          page,
+          page: requestPage,
           type: type.toUpperCase(),
           lo: Number(gte.replaceAll("-", "")) - 1,
           hi: Number(lte.replaceAll("-", "")) + 1,
@@ -256,7 +426,7 @@ export default function Discovery({
               : undefined,
         }));
       }
-      const selected = kind === "all" ? kinds : [kind];
+      const selected = picks || kind === "all" ? kinds : [kind];
       const dataSets = await Promise.allSettled(selected.map(source));
       if (signal.aborted) return;
       const failed = selected.filter(
@@ -272,15 +442,39 @@ export default function Discovery({
       let result = [...unique.values()];
       if (releases) result.sort((a, b) => a.date!.localeCompare(b.date!));
       if (picks) {
-        const ranked = rank(result, list, focus);
-        result = ranked.filter((r) => !history.current.has(key(r)));
-        if (!result.length) {
-          history.current.clear();
-          result = ranked;
+        const combined = new Map(
+          pool.current.map((r) => [titleKey(r) + r.type, r]),
+        );
+        for (const r of result) combined.set(titleKey(r) + r.type, r);
+        for (const k of ["book", "game"] as const) {
+          const enough =
+            result.filter(
+              (r) =>
+                r.type === k &&
+                !list.some((i) => matches(i, r)) &&
+                !history.current.has(titleKey(r)),
+            ).length >= 8;
+          if (!enough)
+            for (const r of standby(k))
+              if (!combined.has(titleKey(r) + k))
+                combined.set(titleKey(r) + k, r);
         }
-        result = result.slice(0, 12);
-        result.forEach((r) => history.current.add(key(r)));
+        catalogPage.current = Math.min(500, requestPage + 1);
+        pool.current = [...combined.values()];
+        setAvailable(rank(pool.current, list));
+        if (take(list, focus)) return;
+        const candidates = pool.current.filter(
+          (r) =>
+            (kind === "all" || r.type === kind) &&
+            !usedExtra.current.has(titleKey(r)),
+        );
+        result = nextEight(
+          rank(candidates, list, focus),
+          history.current,
+          kind === "all",
+        );
       }
+      if (result.length) cache.current.set(String(page), result);
       show(result);
       message(
         [
@@ -305,7 +499,7 @@ export default function Discovery({
             loading(false);
           }
         }),
-      250,
+      picks ? 0 : 250,
     );
     return () => {
       clearTimeout(timer);
@@ -313,7 +507,6 @@ export default function Discovery({
     };
   }, [
     mode,
-    round,
     kind,
     sort,
     from,
@@ -325,6 +518,64 @@ export default function Discovery({
     picks,
     releases,
   ]);
+  const grid = (cards: Result[]) => (
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+      {cards.map((r) => {
+        const found = items.find((i) => matches(i, r));
+        return (
+          <article
+            key={key(r)}
+            className="flex flex-col rounded-2xl overflow-hidden border border-white/10 bg-black/20"
+          >
+            <div className="aspect-[2/3] bg-white/5">
+              {r.posterUrl ? (
+                <img
+                  loading="lazy"
+                  alt=""
+                  className="w-full h-full object-cover"
+                  onError={(e) => (e.currentTarget.style.display = "none")}
+                  src={r.posterUrl}
+                />
+              ) : (
+                <span className="grid place-items-center h-full p-3 text-center bg-gradient-to-br from-emerald-950 to-slate-900">
+                  {r.title}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col flex-1 gap-2 p-3">
+              <strong className="text-sm line-clamp-2">{r.title}</strong>
+              <span className="text-xs text-neutral-400">
+                {labels[r.type]} · {r.date || r.year || "Undated"}
+              </span>
+              <span className="text-xs line-clamp-2">
+                {r.reason || r.tags?.join(" · ")}
+              </span>
+              {picks && r.type === "movie" && (
+                <a
+                  href={
+                    "https://www.rottentomatoes.com/search?search=" +
+                    encodeURIComponent(r.title)
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs underline text-emerald-300 py-2"
+                >
+                  Popcornmeter ↗
+                </a>
+              )}
+              <button
+                disabled={!!found}
+                className="mt-auto rounded-xl min-h-11 text-sm bg-emerald-500/15"
+                onClick={() => add(r)}
+              >
+                {found ? found.status.replace("_", " ") : "+ Planned"}
+              </button>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
   return (
     <section className="stack-surface rounded-3xl p-4 space-y-4">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -332,6 +583,7 @@ export default function Discovery({
           Format
           <select
             className={control}
+            aria-label="Format"
             value={kind}
             onChange={(e) => {
               select(e.target.value as typeof kind);
@@ -438,46 +690,7 @@ export default function Discovery({
       <div role="status" className="text-xs text-neutral-400">
         {status}
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-        {rows.map((r) => {
-          const found = items.find((i) => matches(i, r));
-          return (
-            <article
-              key={key(r)}
-              className="flex flex-col rounded-2xl overflow-hidden border border-white/10 bg-black/20"
-            >
-              <div className="aspect-[2/3] bg-white/5">
-                {r.posterUrl ? (
-                  <img
-                    loading="lazy"
-                    alt=""
-                    className="w-full h-full object-cover"
-                    src={r.posterUrl}
-                  />
-                ) : (
-                  "No cover"
-                )}
-              </div>
-              <div className="flex flex-col flex-1 gap-2 p-3">
-                <strong className="text-sm line-clamp-2">{r.title}</strong>
-                <span className="text-xs text-neutral-400">
-                  {labels[r.type]} · {r.date || r.year || "Undated"}
-                </span>
-                <span className="text-xs line-clamp-2">
-                  {r.reason || r.tags?.join(" · ")}
-                </span>
-                <button
-                  disabled={!!found}
-                  className="mt-auto rounded-xl min-h-11 text-sm bg-emerald-500/15"
-                  onClick={() => add(r)}
-                >
-                  {found ? found.status.replace("_", " ") : "+ Planned"}
-                </button>
-              </div>
-            </article>
-          );
-        })}
-      </div>
+      {grid(rows)}
       <div className="flex justify-center items-center gap-4">
         <button
           disabled={busy || page === 1}
@@ -495,6 +708,44 @@ export default function Discovery({
           Next
         </button>
       </div>
+      {picks && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 items-end gap-3">
+            <label className="text-xs">
+              Random format
+              <select
+                className={control}
+                aria-label="Random format"
+                value={dice}
+                onChange={(e) => die(e.target.value as typeof dice)}
+              >
+                <option value="all">All formats</option>
+                {kinds.map((k) => (
+                  <option key={k} value={k}>
+                    {labels[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className={control}
+              disabled={busy || rolling}
+              onClick={() => more(true)}
+            >
+              🎲 Random
+            </button>
+            <button
+              className={control + " col-span-2 sm:col-span-1"}
+              disabled={busy || rolling}
+              onClick={() => more(false)}
+            >
+              More movie &amp; TV picks
+            </button>
+          </div>
+          <div role="status">{hint || (extras.length ? caption : "")}</div>
+          {grid(extras)}
+        </div>
+      )}
     </section>
   );
 }

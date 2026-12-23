@@ -211,28 +211,6 @@ type PendingStackBackup = {
   backup: StackBackupFileV1;
 };
 
-type MediaPick =
-  | { reason?:string;
-      provider: "tmdb";
-      title: string;
-      posterUrl?: string;
-      tmdbId: number;
-      tmdbType: "movie" | "tv";
-    }
-  | {
-      provider: "anilist";
-      title: string;
-      posterUrl?: string;
-      anilistId: number;
-      anilistType: "ANIME" | "MANGA";
-    }
-  | {
-      provider: "igdb";
-      title: string;
-      posterUrl?: string;
-      igdbId: number;
-    };
-
 type Suggestion = {
   releaseDate?: string; bookKey?: string;
   key: string;
@@ -1201,6 +1179,10 @@ async function anilistRandomManga(): Promise<{ title: string; anilistId: number;
   return { title, anilistId: picked.id, posterUrl };
 }
 
+function terms(type?:MediaType){
+ const reading=type==="book"||type==="manga";
+ return {past:reading?"read":type==="game"?"played":"watched",again:reading?"Reread":type==="game"?"Replay":"Rewatch"};
+}
 function todayYMD() {
   return day(0);
 }
@@ -2013,7 +1995,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [kindFilter,setKindFilter] = useState<string[]>([]);
   const [notice,notify]=useState("");
   useEffect(()=>{if(notice){const t=setTimeout(()=>notify(""),3800);return ()=>clearTimeout(t)}},[notice]);
-  const formatButtons=<div className="ui-options flex flex-wrap" role="group" aria-label="Media format">
+  const formatButtons=<div className="stack-formats ui-options flex flex-wrap" role="group" aria-label="Media format">
     {["all",...Object.keys(TYPE_LABEL)].map(kind=><button type="button" key={kind} onClick={()=>setKindFilter(old=>kind==="all"?[]:old.includes(kind)?old.filter(k=>k!==kind):[...old,kind])} aria-pressed={kind==="all"?!kindFilter.length:kindFilter.includes(kind)}>{kind==="all"?"All formats":TYPE_LABEL[kind as MediaType]}</button>)}
   </div>;
   const [feedScope,setFeedScope] = useState("Everyone");
@@ -2679,8 +2661,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [adminFeedbackRows, setAdminFeedbackRows] = useState<AdminFeedbackEntry[]>([]);
   const [adminFeedbackStatus, setAdminFeedbackStatus] = useState("");
 
-  const [picks, setPicks] = useState<MediaPick[]>([]);
-  const [pickStatus, setPickStatus] = useState("");
+
   const seenPickKeysRef = useRef<Set<string>>(new Set());
 
   const [excludeTypes, setExcludeTypes] = useState<Set<MediaType>>(new Set());
@@ -4288,7 +4269,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         tags:uniqTags([...(planned.tags||[]),...tags]),notes:[planned.notes,item.notes].filter(Boolean).join("\n\n")};
       setItems(prev=>prev.map(i=>i.id===planned.id?updated:i));
     }else setItems((p) => [item, ...p]);
-    notify((prior&&status==="completed"?"Rewatch logged":planned?"Updated planned entry":"Added to Stack")+" · "+item.title);
+    notify((prior&&status==="completed"?terms(item.type).again+" logged":planned?"Updated planned entry":"Added to Stack")+" · "+item.title);
 
     setAutofillStatus("");
     setSuggestions([]);
@@ -4441,263 +4422,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         return merged;
       })
     );
-  }
-
-  async function pickForMe(mode: "best" | "random" = "best") {
-    try {
-      setPickStatus(mode === "random" ? "Finding something random…" : "Finding picks…");
-      setPicks([]);
-
-      const existingTitles = new Set(items.map((i) => i.title.toLowerCase()));
-      const taste = computeTasteProfile(items);
-
-      const seed = items
-        .filter(
-          (i) =>
-            i.tmdbId &&
-            (i.tmdbType === "movie" || i.tmdbType === "tv") &&
-            typeof i.rating === "number"
-        )
-        .sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1))
-        .slice(0, 10);
-
-      const fallbackSeed = items
-        .filter((i) => i.tmdbId && (i.tmdbType === "movie" || i.tmdbType === "tv"))
-        .slice(0, 8);
-
-      const seeds = (seed.length ? seed : fallbackSeed).slice(0,4);
-      const reasons=new Map<string,string>();
-      const responses=await Promise.all(seeds.map(i=>tmdbRecommendations(i.tmdbId!,i.tmdbType!).catch(()=>({results:[]}))));
-
-      const pool: Array<{ title: string; tmdbId: number; tmdbType: "movie" | "tv" }> = [];
-
-      for (const i of seeds) {
-        const tmdbId = i.tmdbId!;
-        const tmdbType = i.tmdbType!;
-        const rec = responses[seeds.indexOf(i)];
-
-        for (const r of rec.results ?? []) {
-          const t = (r.title || r.name || "").trim();
-          if (!t) continue;
-          if (existingTitles.has(t.toLowerCase())) continue;
-          reasons.set(tmdbType+r.id,"Similar to "+i.title);pool.push({ title: t, tmdbId: r.id, tmdbType });
-        }
-      }
-
-      const [trendMovie, trendTv] = await Promise.all([
-        tmdbTrending("movie"),
-        tmdbTrending("tv"),
-      ]);
-
-      for (const r of trendMovie.results ?? []) {
-        const t = (r.title || r.name || "").trim();
-        if (!t) continue;
-        if (existingTitles.has(t.toLowerCase())) continue;
-        pool.push({ title: t, tmdbId: r.id, tmdbType: "movie" });
-      }
-
-      for (const r of trendTv.results ?? []) {
-        const t = (r.title || r.name || "").trim();
-        if (!t) continue;
-        if (existingTitles.has(t.toLowerCase())) continue;
-        pool.push({ title: t, tmdbId: r.id, tmdbType: "tv" });
-      }
-
-      const [movieGenres, tvGenres] = await Promise.all([
-        tmdbGenreList("movie"),
-        tmdbGenreList("tv"),
-      ]);
-
-      const toGenreIds = (type: "movie" | "tv") => {
-        const list = type === "movie" ? movieGenres : tvGenres;
-        const map = new Map(list.map((g) => [normTag(g.name), g.id]));
-        const ids = (taste.topTags ?? [])
-          .map((t) => map.get(normTag(t)))
-          .filter((x): x is number => typeof x === "number");
-        return Array.from(new Set(ids)).slice(0, 3);
-      };
-
-      const movieGenreIds = toGenreIds("movie");
-      const tvGenreIds = toGenreIds("tv");
-
-      const [discMovies, discTv] = await Promise.all([
-        tmdbDiscoverByGenres("movie", movieGenreIds),
-        tmdbDiscoverByGenres("tv", tvGenreIds),
-      ]);
-
-      for (const d of discMovies) {
-        const t = (d.title || d.name || "").trim();
-        if (!t) continue;
-        if (existingTitles.has(t.toLowerCase())) continue;
-        pool.push({ title: t, tmdbId: d.id, tmdbType: "movie" });
-      }
-
-      for (const d of discTv) {
-        const t = (d.title || d.name || "").trim();
-        if (!t) continue;
-        if (existingTitles.has(t.toLowerCase())) continue;
-        pool.push({ title: t, tmdbId: d.id, tmdbType: "tv" });
-      }
-      const seen = new Set(items.filter(i=>i.tmdbType && i.tmdbId).map(i=>`${i.tmdbType}:${i.tmdbId}`));
-      const unique = pool.filter((x) => {
-        const k = `${x.tmdbType}:${x.tmdbId}`;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
-
-      if (!unique.length) {
-        setPickStatus("No new picks found (try rating more items).");
-        return;
-      }
-
-      const candidates = unique.slice(0, 16);
-      const enriched: Array<{
-        provider: "tmdb";
-        title: string;
-        tmdbId: number;
-        tmdbType: "movie" | "tv";
-        posterUrl?: string;
-        score: number;
-        tags: string[];
-      }> = [];
-
-      for (let offset=0; offset<candidates.length; offset+=4) {
-        await Promise.all(candidates.slice(offset,offset+4).map(async (c) => {
-        try {
-          const d = await tmdbDetails(c.tmdbId, c.tmdbType);
-          const posterUrl = d.poster_path
-            ? `https://image.tmdb.org/t/p/w500${d.poster_path}`
-            : undefined;
-          const tags = (d.genres ?? []).map((g) => g.name);
-
-          const typeBoost =
-            c.tmdbType === "movie" ? taste.typePref.movie : taste.typePref.tv;
-
-          const score = scoreCandidate({
-            candidateTags: tags,
-            userTopTags: taste.topTags,
-            typeBoost,
-          });
-
-          enriched.push({
-            provider: "tmdb",
-            title: c.title,
-            tmdbId: c.tmdbId,
-            tmdbType: c.tmdbType,
-            posterUrl,
-            score,
-            tags,
-          });
-        } catch {}
-        }));
-      }
-
-      enriched.sort((a, b) => b.score - a.score);
-
-      if (mode === "best") {
-        const top = diversifyPicks(enriched);
-
-        setPicks(
-          top.map((p) => ({
-            provider: "tmdb",
-            title: p.title,
-            reason:reasons.get(p.tmdbType+p.tmdbId)??"Trending",
-            tmdbId: p.tmdbId,
-            tmdbType: p.tmdbType,
-            posterUrl: p.posterUrl,
-          }))
-        );
-
-        setPickStatus("");
-        return;
-      }
-
-      if (mode === "random") {
-        setPickStatus("Rolling the dice…");
-
-        const sources: Array<
-          "tmdb_movie" | "tmdb_tv" | "anilist_anime" | "anilist_manga"
-        > = ["tmdb_movie", "tmdb_tv", "anilist_anime", "anilist_manga"];
-
-        for (let attempt = 0; attempt < 10; attempt++) {
-          const src = sources[Math.floor(Math.random() * sources.length)];
-
-          try {
-            if (src === "tmdb_movie") {
-              const r = await tmdbDiscoverRandom("movie");
-              if (existingTitles.has(r.title.toLowerCase())) continue;
-
-              setPicks([
-                {
-                  provider: "tmdb",
-                  title: r.title,
-                  tmdbId: r.tmdbId,
-                  tmdbType: "movie",
-                  posterUrl: r.posterUrl,
-                },
-              ]);
-              setPickStatus("");
-              return;
-            }
-
-            if (src === "tmdb_tv") {
-              const r = await tmdbDiscoverRandom("tv");
-              if (existingTitles.has(r.title.toLowerCase())) continue;
-
-              setPicks([
-                {
-                  provider: "tmdb",
-                  title: r.title,
-                  tmdbId: r.tmdbId,
-                  tmdbType: "tv",
-                  posterUrl: r.posterUrl,
-                },
-              ]);
-              setPickStatus("");
-              return;
-            }
-
-            if (src === "anilist_anime") {
-              const r = await anilistRandomAnime();
-              if (existingTitles.has(r.title.toLowerCase())) continue;
-
-              setPicks([
-                {
-                  provider: "anilist",
-                  title: r.title,
-                  anilistId: r.anilistId,
-                  anilistType: "ANIME",
-                  posterUrl: r.posterUrl,
-                },
-              ]);
-              setPickStatus("");
-              return;
-            }
-
-            const r = await anilistRandomManga();
-            if (existingTitles.has(r.title.toLowerCase())) continue;
-
-            setPicks([
-              {
-                provider: "anilist",
-                title: r.title,
-                anilistId: r.anilistId,
-                anilistType: "MANGA",
-                posterUrl: r.posterUrl,
-              },
-            ]);
-            setPickStatus("");
-            return;
-          } catch {}
-        }
-
-        setPickStatus("Couldn’t find a new random pick (try again).");
-        return;
-      }
-    } catch {
-      setPickStatus("Something went wrong.");
-    }
   }
 
   /* ================= DRAG & DROP ================= */
@@ -5152,7 +4876,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       posterUrl: card.posterUrl,
       tmdbId: card.type==="movie"||card.type==="tv"?card.id:undefined,
       tmdbType:card.type==="movie"||card.type==="tv"?card.type:undefined,
-      igdbId:card.type==="game"?card.id:undefined, bookKey:card.bookKey,
+      igdbId:card.type==="game"&&card.id?card.id:undefined, bookKey:card.bookKey,
       anilistId:card.type==="anime"||card.type==="manga"?card.id:undefined,
       anilistType:card.type==="anime"?"ANIME":card.type==="manga"?"MANGA":undefined,
       favorite: false,
@@ -5243,30 +4967,13 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         return;
       }
 
-      const response = await fetch("/api/admin/overview", {
-        method: "GET",
-        headers: { Authorization: `Bearer ${accessToken}` },
-        cache: "no-store",
-        signal: AbortSignal.timeout(15000),
-      });
-
-      const json = (await response.json()) as AdminOverviewResponse & { error?: string };
-      if (!response.ok) {
-        const message = json.error || "Could not load owner dashboard.";
-
-        if (response.status === 503) {
-          setAdminOverview(null);
-          setAdminOverviewStatus(
-            `${message} For the live site, add SUPABASE_SECRET_KEY to Vercel → Settings → Environment Variables for Production, then redeploy.`
-          );
-          return;
-        }
-
-        setAdminOverview(null);
-        setAdminOverviewStatus(message);
-        return;
+      const {data:summary,error:summaryError}=await supabase.rpc("stack_owner_summary_v1");
+      let json=summary as AdminOverviewResponse;
+      if(summaryError||!summary){
+        const response=await fetch("/api/admin/overview",{headers:{Authorization:"Bearer "+accessToken},cache:"no-store",signal:AbortSignal.timeout(15000)});
+        if(!response.ok)throw Error("Owner dashboard unavailable. Refresh to retry.");
+        json=await response.json();
       }
-
       setAdminOverview(json);
       setAdminOverviewStatus(`Updated ${new Date(json.generatedAt).toLocaleTimeString()}.`);
       setSelectedAdminMemberId((current) =>
@@ -6349,8 +6056,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           .filter(Boolean)
           .join(" ")}
       >
-        <style>{`button:not(:disabled){cursor:pointer;transition:background-color .15s,opacity .15s}button:not(:disabled):active{opacity:.62}button:disabled{opacity:.6}`}</style>
-        {notice&&<div className="fixed z-[9999] top-[calc(env(safe-area-inset-top)+16px)] left-1/2 -translate-x-1/2 rounded-xl bg-white text-black shadow-xl px-4 py-3 w-max max-w-[90vw] pointer-events-none" role="status">{notice}</div>}
+        <style>{`.stack-formats button{min-height:44px!important;border:1px solid #64748b!important;color:#e5e7eb!important;background:#111827!important}
+        .stack-formats button[aria-pressed=true]{background:#6ee7b7!important;color:#052e24!important;border-color:#a7f3d0!important;font-weight:700}
+        .stack-formats button[aria-pressed=true]::before{content:"✓ ";font-weight:900}
+        button:not(:disabled){cursor:pointer;transition:background-color .15s,opacity .15s}button:not(:disabled):active{opacity:.62}button:disabled{opacity:.6}`}</style>
+        {notice&&<div className="fixed z-[9999] top-[calc(env(safe-area-inset-top)+16px)] left-1/2 -translate-x-1/2 rounded-xl border border-white/30 font-semibold shadow-xl px-4 py-3 w-max max-w-[90vw] pointer-events-none" style={{background:/failed|retry|choose a date|not saved|could not/i.test(notice)?"#991b1b":"#047857",color:"white"}} role="status">{notice}</div>}
         {report&&!showingVerifiedSessionCache&&<button className="fixed z-[100] top-[calc(env(safe-area-inset-top)+16px)] inset-x-6 mx-auto rounded-xl bg-emerald-900 text-white p-3" onClick={openReport}>Resolved · {report.message.slice(0,60)} · View feedback</button>}
         {showingVerifiedSessionCache ? (
           <div
@@ -6627,7 +6337,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </div>
 
                 <div className="ui-account">
-                  <div role="status">{saveStatus}</div>
+                  <div style={{color:/^(Saved|Loaded)$/.test(saveStatus)?"#6ee7b7":undefined}} role="status">{saveStatus}</div>
                   {userId ? (
                     <button
                       type="button"
@@ -7181,7 +6891,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     />
                   </div>
 
-                    <details className="ui-fold"><summary>Progress, date and rewatches</summary><div className="space-y-4">
+                    <details className="ui-fold"><summary>Progress, date and {terms(form.type).again.toLowerCase()}{form.type==="game"||form.type==="manga"||form.type==="book"?"s":"es"}</summary><div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <TextNumberInput
                       label="Progress current (optional)"
@@ -7215,7 +6925,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Text
-                      label="Date watched (optional)" min={form.releaseDate}
+                      label={"Date "+terms(form.type).past+" (optional)"} min={form.releaseDate}
                       type="date"
                       value={String(form.dateFinished || "")}
                       onChange={(v) => setForm({ ...form, dateFinished: v })}
@@ -7254,13 +6964,13 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       placeholder="1"
                       pattern={/^\d{0,3}$/}
                       disabled={!isRewatch}
-                      helper={isRewatch ? "Rewatch count (min 1)." : "Enable Rewatch to edit."}
+                      helper={isRewatch ? terms(form.type).again+" count (min 1)." : "Enable "+terms(form.type).again+" to edit."}
                     />
 
                     <label className="block">
-                      <div className="text-xs text-neutral-400 mb-1">Rewatch</div>
+                      <div className="text-xs text-neutral-400 mb-1">{terms(form.type).again}</div>
                       <Toggle
-                        label="Rewatch"
+                        label={terms(form.type).again}
                         checked={isRewatch}
                         onChange={(nextOn) => {
                           setIsRewatch(nextOn);
@@ -8549,67 +8259,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           {view === "discover" ? (
             <div className="space-y-4 max-w-5xl mx-auto">
 <div className="ui-options flex flex-wrap">{["Browse","For you","Series","Releases"].map(n=><button type="button" key={n} aria-pressed={section===n} onClick={()=>{if(n==="For you")rotate(v=>v+1);setSection(n)}}>{n}</button>)}</div>
-{section!=="Series"&&<Discovery key={section} items={items} mode={section} add={addDiscoverItem} round={round}/>}
-{section==="For you"&&(                <div className="bg-neutral-950/40 p-4 sm:p-6 rounded-2xl ring-1 ring-neutral-800/80 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => pickForMe("best")}
-                        className="px-4 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
-                      >
-                        More movie & TV picks
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => pickForMe("random")}
-                        title="Random"
-                        aria-label="Random"
-                        className="px-3 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
-                      >
-                        🎲
-                      </button>
-                    </div>
-
-                    <div className="text-xs text-neutral-400">{pickStatus}</div>
-                  </div>
-
-                  {picks.length ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      {picks.map((p) => (
-                        <div
-                          key={
-                            p.provider === "tmdb"
-                              ? `tmdb:${p.tmdbType}:${p.tmdbId}`
-                              : p.provider === "anilist"
-                              ? `anilist:${p.anilistType}:${p.anilistId}`
-                              : `igdb:${p.igdbId}`
-                          }
-                        >
-                          <div className="aspect-[2/3] rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800">
-                            {p.posterUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                loading="lazy" src={p.posterUrl}
-                                alt={p.title}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">
-                                No cover
-                              </div>
-                            )}
-                          </div>
-                          <div className="text-xs text-neutral-200 line-clamp-2">
-                            {p.title}
-                          </div>
-                          {p.provider==="tmdb"&&<><div className="text-xs text-neutral-400">{p.reason}</div><button className="text-sm text-emerald-300" disabled={items.some(i=>i.tmdbId===p.tmdbId&&i.tmdbType===p.tmdbType)} onClick={()=>addDiscoverItem({id:p.tmdbId,type:p.tmdbType,title:p.title,posterUrl:p.posterUrl})}>{items.some(i=>i.tmdbId===p.tmdbId&&i.tmdbType===p.tmdbType)?"In library":"+ Planned"}</button></>}
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>)}
+{section!=="Series"&&<Discovery key={userId+":"+section} items={items} mode={section} add={addDiscoverItem} round={round}/>}
 {section==="Series"&&<CatalogShelf key={section} items={items} add={addDiscoverItem} upcoming={false}/>}
 
 
@@ -9491,7 +9141,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
             </div>
           ) : null}
 
-          <footer className="pt-3 text-xs text-neutral-400" aria-label="Save status">{saveStatus}</footer>
+          <footer className="pt-3 text-xs text-neutral-400" style={{color:/^(Saved|Loaded)$/.test(saveStatus)?"#6ee7b7":undefined}} aria-label="Save status">{saveStatus}</footer>
         </div>
 
         {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" && mobileFiltersOpen ? (
@@ -10076,13 +9726,13 @@ export function MALRow({
                     min={item.releaseDate} value={draftDate}
                     onChange={(e) => setDraftDate(e.target.value)}
                     className="w-full rounded-lg bg-neutral-950 border border-neutral-800 px-2 py-1 text-xs outline-none focus:border-neutral-500"
-                    title="Date watched"
+                    title={"Date "+terms(item.type).past}
                   />
                 ) : (
                   <span>{mobileDateLabel}</span>
                 )}
                 {(Number(item.rewatchCount ?? 0) || 0) > 0 ? (
-                  <span className="text-neutral-300"> • Rewatch x{Number(item.rewatchCount ?? 0) || 0}</span>
+                  <span className="text-neutral-300"> • {terms(item.type).again} x{Number(item.rewatchCount ?? 0) || 0}</span>
                 ) : null}
               </div>
             </div>
@@ -10367,7 +10017,7 @@ export function MALRow({
                       min={item.releaseDate} value={draftDate}
                       onChange={(e) => setDraftDate(e.target.value)}
                       className="rounded-md bg-neutral-950 border border-neutral-800 px-2 py-[2px] text-xs outline-none focus:border-neutral-500"
-                      title="Date watched"
+                      title={"Date "+terms(item.type).past}
                     />
                   ) : item.dateFinished || item.importYearMonth ? (
                     <span className="text-neutral-500">{finishDateDisplayLabel(item)}</span>
@@ -10378,7 +10028,7 @@ export function MALRow({
                   {(Number(item.rewatchCount ?? 0) || 0) > 0 ? (
                     <>
                       <span className="text-neutral-600">•</span>
-                      <span className="text-neutral-300">Rewatch x{Number(item.rewatchCount ?? 0) || 0}</span>
+                      <span className="text-neutral-300">{terms(item.type).again} x{Number(item.rewatchCount ?? 0) || 0}</span>
                     </>
                   ) : null}
                 </div>
@@ -10809,7 +10459,7 @@ function CardDraggable({
               {item.type === "game"
                 ? `Hours: ${typeof item.hoursPlayed === "number" ? `${item.hoursPlayed.toFixed(1)}h` : "—"}`
                 : `Progress: ${progressText}`}
-              {(Number(item.rewatchCount ?? 0) || 0) > 0 ? ` • Rewatch x${Number(item.rewatchCount ?? 0) || 0}` : ""}
+              {(Number(item.rewatchCount ?? 0) || 0) > 0 ? ` • ${terms(item.type).again} x${Number(item.rewatchCount ?? 0) || 0}` : ""}
             </div>
 
             <div className="text-[11px] text-neutral-500 mt-1">Score: {formatRatingValue(item.rating, ratingFormat)}</div>
@@ -11229,7 +10879,7 @@ function MediaItemDetailModal({
                   </label>
 
                   <label className="block">
-                    <div className="text-xs text-neutral-500 mb-1">Date watched</div>
+                    <div className="text-xs text-neutral-500 mb-1">Date {terms(item.type).past}</div>
                     <input
                       type="date"
                       min={item.releaseDate} value={draftDate}
@@ -11255,7 +10905,7 @@ function MediaItemDetailModal({
                   </label>
 
                   <label className="block">
-                    <div className="text-xs text-neutral-500 mb-1">Rewatch count</div>
+                    <div className="text-xs text-neutral-500 mb-1">{terms(item.type).again} count</div>
                     <input
                       type="number"
                       min={0}
@@ -11368,7 +11018,7 @@ function MediaItemDetailModal({
                 <div className="rounded-2xl bg-neutral-900/40 border border-white/10 px-3 py-3 text-sm text-neutral-300">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-neutral-400">
                     <div>
-                      Date watched:{" "}
+                      Date {terms(item.type).past}:{" "}
                       <span className="text-neutral-200">{finishDateDisplayLabel(item, "—")}</span>
                     </div>
                     <div>
@@ -11378,7 +11028,7 @@ function MediaItemDetailModal({
                       </span>
                     </div>
                     <div>
-                      Rewatch count:{" "}
+                      {terms(item.type).again} count:{" "}
                       <span className="text-neutral-200">
                         {Number(item.rewatchCount ?? 0) || 0}
                       </span>
@@ -11713,7 +11363,7 @@ function FriendReadOnlyRow({
               {(Number(item.rewatchCount ?? 0) || 0) > 0 ? (
                 <>
                   <span className="text-neutral-600">•</span>
-                  <span className="text-neutral-300">Rewatch x{Number(item.rewatchCount ?? 0) || 0}</span>
+                  <span className="text-neutral-300">{terms(item.type).again} x{Number(item.rewatchCount ?? 0) || 0}</span>
                 </>
               ) : null}
             </div>

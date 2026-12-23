@@ -76,9 +76,7 @@ export function rank(rows: Result[], items: MediaItem[], focus?: MediaItem) {
         },
       };
     })
-    .filter(
-      (x) => x.score > 0 && (!focus || !x.card.reason.startsWith("Popular in")),
-    )
+    .filter((x) => !focus || !x.card.reason.startsWith("Popular in"))
     .sort((a, b) => b.score - a.score)
     .map((x) => x.card);
 }
@@ -88,4 +86,98 @@ export function day(offset: number) {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
     .map((n) => String(n).padStart(2, "0"))
     .join("-");
+}
+
+export function titleKey(r: Pick<Result, "title">) {
+  return r.title.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+export function nextEight(pool: Result[], seen: Set<string>, mix: boolean) {
+  const available = pool.filter((r) => !seen.has(titleKey(r)));
+  const out: Result[] = [];
+  const take = (r: Result) => {
+    if (out.length < 8 && !seen.has(titleKey(r))) {
+      out.push(r);
+      seen.add(titleKey(r));
+    }
+  };
+  if (mix) {
+    const kinds = new Set<Kind>();
+    for (const r of available)
+      if (!kinds.has(r.type)) {
+        take(r);
+        kinds.add(r.type);
+      }
+  }
+  available.forEach(take);
+  return out;
+}
+
+// Standby suggestions when an external provider times out. No fabricated catalog IDs.
+export function standby(kind: Kind): Result[] {
+  const titles =
+    kind === "game"
+      ? [
+          "Hades|Action|Roguelike",
+          "Hollow Knight|Adventure|Platform",
+          "Persona 5 Royal|RPG",
+          "Disco Elysium|RPG|Mystery",
+          "Portal 2|Puzzle|Comedy",
+          "Outer Wilds|Adventure|Science Fiction",
+          "Celeste|Platform",
+          "Elden Ring|RPG|Fantasy",
+          "Stardew Valley|Simulation",
+          "Control|Action|Mystery",
+          "Slay the Spire|Strategy",
+          "Baldur's Gate 3|RPG|Fantasy",
+          "NieR:Automata|Action|Science Fiction",
+          "The Last of Us|Drama|Action",
+          "Alan Wake 2|Horror",
+          "Ghost of Tsushima|Action|Adventure",
+          "God of War|Action",
+          "Dead Cells|Platform",
+          "Tunic|Adventure",
+          "Inscryption|Horror|Strategy",
+          "Sekiro: Shadows Die Twice|Action",
+          "Return of the Obra Dinn|Mystery",
+          "Ori and the Blind Forest|Platform",
+          "Red Dead Redemption 2|Adventure",
+        ]
+      : kind === "book"
+        ? [
+            "Dune|Science Fiction",
+            "Project Hail Mary|Science Fiction",
+            "Piranesi|Fantasy|Mystery",
+            "The Hobbit|Fantasy",
+            "The Secret History|Mystery",
+            "Never Let Me Go|Drama|Science Fiction",
+            "The Name of the Wind|Fantasy",
+            "The Shining|Horror",
+            "The Martian|Science Fiction",
+            "Gone Girl|Thriller",
+            "The Road|Drama",
+            "Circe|Fantasy",
+            "The Fifth Season|Fantasy",
+            "The Song of Achilles|Romance",
+            "The Three-Body Problem|Science Fiction",
+            "The Silent Patient|Thriller",
+            "Mexican Gothic|Horror",
+            "The Book Thief|Drama",
+            "The Lies of Locke Lamora|Fantasy",
+            "The Left Hand of Darkness|Science Fiction",
+            "Dark Matter|Thriller",
+            "Kindred|Science Fiction",
+            "Frankenstein|Horror",
+            "The Count of Monte Cristo|Adventure",
+          ]
+        : [];
+  return titles.map((s) => {
+    const [title, ...tags] = s.split("|");
+    return {
+      type: kind,
+      id: 0,
+      title,
+      tags,
+    };
+  });
 }

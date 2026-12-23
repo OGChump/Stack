@@ -49,3 +49,28 @@ test("calendar date fields, sort allowlist and invalid ranges", () => {
     "100",
   );
 });
+
+import { nextEight, standby, titleKey } from "../lib/discovery.ts";
+test("mixed pages include books and games and rotate without duplicate titles", () => {
+  const seen = new Set();
+  const pool = [...standby("book"), ...standby("game"), ...results, ...results];
+  const first = nextEight(pool, seen, true),
+    second = nextEight(pool, seen, true);
+  assert.equal(first.length, 8);
+  assert.equal(second.length, 8);
+  assert.deepEqual(
+    new Set(first.map((i) => i.type)),
+    new Set(["book", "game", "movie", "tv"]),
+  );
+  assert.equal(new Set([...first, ...second].map(titleKey)).size, 16);
+});
+test("low format weights still leave unseen recommendations", () => {
+  const books = standby("book");
+  const rejected = books.map((b) => ({
+    ...b,
+    title: "Old " + b.title,
+    status: "dropped",
+    rating: 1,
+  }));
+  assert.equal(nextEight(rank(books, rejected), new Set(), false).length, 8);
+});
