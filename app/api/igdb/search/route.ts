@@ -4,7 +4,7 @@ type IgdbCover = { url?: string };
 type IgdbGenre = { name?: string };
 
 type IgdbGame = {
-  id: number;
+  id: number; first_release_date?:number;
   name: string;
   cover?: IgdbCover;
   genres?: IgdbGenre[];
@@ -50,10 +50,14 @@ function normalizeIgdbCoverUrl(url?: string) {
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
-    const q = (searchParams.get("q") || "").trim();
+    const q = (searchParams.get("q") || "").trim().slice(0,120).replace(/[\\\x00-\x1F]/g," ");
+    const from=Date.parse(searchParams.get("gte")||"")/1000,to=Date.parse(searchParams.get("lte")||"")/1000;
+    const browse=Number.isFinite(from)&&Number.isFinite(to)&&from<=to;
+    const page=Number(searchParams.get("page")||1);
+    if(!Number.isInteger(page)||page<1||page>500)return new Response(null,{status:400});
     const limit = Math.max(1, Math.min(10, Number(searchParams.get("limit") || "5")));
 
-    if (q.length < 2) {
+    if (!browse && q.length < 2) {
       return NextResponse.json({ results: [] });
     }
 
@@ -61,10 +65,15 @@ export async function GET(req: Request) {
     const clientId = process.env.IGDB_CLIENT_ID!;
 
     // IGDB API uses POST with an "Apicalypse" query string body
-    const body = `
+    const sort=searchParams.get("sort");
+    const body = browse?`
+      fields id,name,cover.url,genres.name,first_release_date;
+      where version_parent = null & first_release_date >= ${Math.floor(from)} & first_release_date < ${Math.floor(to)+86400} & cover != null;
+      sort ${sort==="newest"?"first_release_date":sort==="rating"?"total_rating":"total_rating_count"} desc;
+      limit 30; offset ${(page-1)*30};`:`
       search "${q.replaceAll('"', '\\"')}";
       fields id,name,cover.url,genres.name;
-      limit ${limit};
+      limit ${Number.isFinite(limit)?Math.floor(limit):5};
       where version_parent = null;
     `;
 
@@ -88,7 +97,7 @@ export async function GET(req: Request) {
     const data = (await igdbRes.json()) as IgdbGame[];
 
     const results = (data || []).map((g) => ({
-      id: g.id,
+      id: g.id,date:g.first_release_date?new Date(g.first_release_date*1000).toISOString().slice(0,10):undefined,
       name: g.name,
       coverUrl: normalizeIgdbCoverUrl(g.cover?.url),
       genres: (g.genres || []).map((x) => x.name).filter(Boolean) as string[],
@@ -96,7 +105,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({ results });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "Unknown error";
+    const msg = "Game catalog unavailable";
     return NextResponse.json({ error: msg, results: [] }, { status: 500 });
   }
 }

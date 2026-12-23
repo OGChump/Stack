@@ -20,6 +20,19 @@ export function catalogURL(input: URL) {
       url.searchParams.set(date+".gte",new Date().toISOString().slice(0,10));
       url.searchParams.set(date+".lte",new Date(Date.now()+90*86400000).toISOString().slice(0,10));
     }
+    const date=path.endsWith("movie")?"primary_release_date":"first_air_date";
+    for(const bound of ["gte","lte"]){
+      const raw=params.get(bound);
+      if(!raw)continue;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(raw)||!Number.isFinite(Date.parse(raw))||new Date(raw).toISOString().slice(0,10)!==raw)return null;
+      url.searchParams.set(date+"."+bound,raw);
+    }
+    if((params.get("gte")||"")>(params.get("lte")||"9999-12-31"))return null;
+    if(params.get("sort_by")==="newest")url.searchParams.set("sort_by",date+".desc");
+    if(params.get("sort_by")==="rating"){
+      url.searchParams.set("sort_by","vote_average.desc");
+      url.searchParams.set("vote_count.gte","100");
+    }
     const genres = params.get("with_genres");
     if (genres) {
       if (!/^\d{1,9}(,\d{1,9}){0,10}$/.test(genres)) return null;

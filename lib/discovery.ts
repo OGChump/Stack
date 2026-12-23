@@ -1,0 +1,91 @@
+import type { MediaItem } from "../components/StackApp";
+export type Kind = MediaItem["type"];
+export type Result = {
+  type: Kind;
+  id: number;
+  title: string;
+  date?: string;
+  posterUrl?: string;
+  tags?: string[];
+  bookKey?: string;
+  reason?: string;
+  year?: string;
+};
+export function matches(a: MediaItem, b: Result) {
+  if (a.type !== b.type) return false;
+  const id = a.tmdbId || a.igdbId || a.anilistId || a.bookKey;
+  return id && (b.bookKey || b.id)
+    ? id === (b.bookKey || b.id)
+    : a.title.trim().toLowerCase() === b.title.trim().toLowerCase();
+}
+export function weight(i: MediaItem) {
+  const rating =
+    typeof i.rating === "number"
+      ? (i.rating - 6) / 2
+      : i.status === "completed"
+        ? 0.45
+        : i.status === "in_progress"
+          ? 0.25
+          : 0.05;
+  return (
+    rating +
+    (i.favorite ? 3 : 0) +
+    (i.status === "dropped" ? -3 : 0) +
+    Math.min(1, (i.rewatchCount || 0) * 0.4)
+  );
+}
+export function rank(rows: Result[], items: MediaItem[], focus?: MediaItem) {
+  const scores = new Map<string, number>();
+  const keys = (i: { type: Kind; tags?: string[] }) => [
+    ":" + i.type,
+    ...new Set(
+      (i.tags || []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+    ),
+  ];
+  for (const i of focus ? [focus] : items) {
+    for (const key of keys(i))
+      scores.set(key, (scores.get(key) || 0) + (focus ? 1 : weight(i)));
+  }
+  const value = (key: string) => {
+    const n = scores.get(key) || 0;
+    return Math.sign(n) * Math.log1p(Math.abs(n));
+  };
+  return rows
+    .filter((r) => !items.some((i) => matches(i, r)))
+    .map((r, n) => {
+      const [type, ...tags] = keys(r);
+      const common = tags
+        .filter((t) => value(t) > 0)
+        .sort((a, b) => value(b) - value(a));
+      const score =
+        tags.reduce((sum, t) => sum + value(t), 0) +
+        value(type) * 0.5 +
+        (r.reason ? 4 : 0) +
+        1 / (n + 1);
+      return {
+        score,
+        card: {
+          ...r,
+          reason:
+            r.reason ||
+            (common.length
+              ? (focus ? "Like " + focus.title : "You like") +
+                " · " +
+                common.slice(0, 2).join(", ")
+              : "Popular in " + r.type),
+        },
+      };
+    })
+    .filter(
+      (x) => x.score > 0 && (!focus || !x.card.reason.startsWith("Popular in")),
+    )
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.card);
+}
+export function day(offset: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join("-");
+}

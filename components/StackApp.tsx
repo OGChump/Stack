@@ -4,6 +4,8 @@
 import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 const Lists=dynamic(()=>import("./Lists").then(m=>m.Lists));
+import {day,type Result} from "@/lib/discovery";
+const Discovery=dynamic(()=>import("./Discovery"));
 const CatalogShelf=dynamic(()=>import("./CatalogShelf").then(m=>m.CatalogShelf));
 import { StackMark, StackNavigation } from "./StackNavigation";
 import { LibraryCharts } from "./LibraryCharts";
@@ -69,6 +71,8 @@ type Status = (typeof STATUSES)[number]["id"];
 type FriendLibraryStatusFilter = "all" | Status;
 
 export type MediaItem = {
+  releaseDate?: string;
+  bookKey?: string;
   id: string;
   title: string;
   type: MediaType;
@@ -182,7 +186,7 @@ type IgdbSearchResponse = {
 };
 
 type AnilistSearchResponse = {
-  results: Array<{ id: number; title: string; coverUrl?: string; genres?: string[] }>;
+  results: Array<{ date?:string; id: number; title: string; coverUrl?: string; genres?: string[] }>;
   error?: string;
 };
 
@@ -230,8 +234,9 @@ type MediaPick =
     };
 
 type Suggestion = {
+  releaseDate?: string; bookKey?: string;
   key: string;
-  provider: "tmdb" | "igdb" | "anilist";
+  provider: "tmdb" | "igdb" | "anilist" | "openlibrary";
   title: string;
   subtitle?: string;
   posterUrl?: string;
@@ -246,6 +251,7 @@ type Suggestion = {
 };
 
 type StackSettings = {
+  startPage?: string;
   displayName?: string;
   usernameTag?: string;
   profileBio?: string;
@@ -284,16 +290,6 @@ type FeedbackEntry = {
   message: string;
   createdAt: string;
   status?: "new" | "reviewed" | "done";
-};
-
-type DiscoverCard = {
-  id: number;
-  title: string;
-  type: "movie" | "tv";
-  posterUrl?: string;
-  year?: string;
-  overview?: string;
-  tags?: string[];
 };
 
 type ActivityEntry = {
@@ -908,9 +904,9 @@ const DEFAULT_SETTINGS: Required<
   showTagsToFriends: true,
   showProfileBioToFriends: true,
   compactMode: false,
-  defaultBoardView: "board",
+  defaultBoardView: "list",
   defaultAddStatus: "planned",
-  libraryStyle: "detailed",
+  libraryStyle: "poster",
   posterSize: "medium",
   surfaceStyle: "glass",
   cornerStyle: "rounded",
@@ -964,6 +960,7 @@ function normalizeSettings(raw: unknown): StackSettings {
         ? obj.showProfileBioToFriends
         : DEFAULT_SETTINGS.showProfileBioToFriends,
     compactMode: typeof obj.compactMode === "boolean" ? obj.compactMode : DEFAULT_SETTINGS.compactMode,
+    startPage: typeof obj.startPage==="string"?obj.startPage:"/",
     defaultBoardView:
       obj.defaultBoardView === "list" || obj.defaultBoardView === "board"
         ? obj.defaultBoardView
@@ -1205,7 +1202,7 @@ async function anilistRandomManga(): Promise<{ title: string; anilistId: number;
 }
 
 function todayYMD() {
-  return new Date().toISOString().slice(0, 10);
+  return day(0);
 }
 
 function toGroupKey(mode: GroupMode, dateStr?: string) {
@@ -1258,6 +1255,7 @@ async function anilistDetails(
   id: number,
   type: "ANIME" | "MANGA"
 ): Promise<{
+  releaseDate?:string;
   coverUrl?: string;
   genres?: string[];
   episodes?: number | null;
@@ -1268,6 +1266,7 @@ async function anilistDetails(
   const query = `
     query ($id: Int, $type: MediaType) {
       Media(id: $id, type: $type) {
+        startDate { year month day }
         coverImage { extraLarge large medium }
         genres
         episodes
@@ -1287,6 +1286,7 @@ async function anilistDetails(
   type AniListDetailsResponse = {
     data?: {
       Media?: {
+        startDate?:{year:number;month:number;day:number};
         coverImage?: { extraLarge?: string; large?: string; medium?: string };
         genres?: string[];
         episodes?: number | null;
@@ -1305,6 +1305,7 @@ async function anilistDetails(
   const genres = Array.isArray(m?.genres) ? (m.genres as string[]) : undefined;
 
   return {
+    releaseDate:m?.startDate?.year&&m.startDate.month&&m.startDate.day?[m.startDate.year,m.startDate.month,m.startDate.day].map(n=>String(n).padStart(2,"0")).join("-"):undefined,
     coverUrl,
     genres,
     episodes: typeof m?.episodes === "number" ? m.episodes : null,
@@ -1376,11 +1377,11 @@ function computeTasteProfile(items: MediaItem[]) {
     .filter((i) => typeof i.rating === "number")
     .sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
 
-  const seeds = rated.slice(0, 12);
+  const seeds = items;
 
   const tagScore = new Map<string, number>();
   for (const i of seeds) {
-    const w = (i.rating ?? 0) / 10;
+    const w = (i.favorite?3:0)+(i.status==="dropped"?-2:0)+((i.rating??6.2)-6)/2;
     for (const t of i.tags ?? []) {
       const k = normTag(t);
       if (!k) continue;
@@ -1388,12 +1389,12 @@ function computeTasteProfile(items: MediaItem[]) {
     }
   }
 
-  const topTags = Array.from(tagScore.entries())
+  const topTags = Array.from(tagScore.entries()).filter(([,v])=>v>0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 12)
     .map(([k]) => k);
 
-  const recent = items.slice(0, 30);
+  const recent = items;
   const typeCounts = new Map<MediaType, number>();
   for (const i of recent) typeCounts.set(i.type, (typeCounts.get(i.type) ?? 0) + 1);
   const total = Math.max(1, recent.length);
@@ -2009,7 +2010,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [feedbackEntries, setFeedbackEntries] = useState<FeedbackEntry[]>([]);
   const [cloudExtraData, setCloudExtraData] = useState<Record<string, any>>({});
 
-  const [kindFilter,setKindFilter] = useState("all");
+  const [kindFilter,setKindFilter] = useState<string[]>([]);
+  const [notice,notify]=useState("");
+  useEffect(()=>{if(notice){const t=setTimeout(()=>notify(""),3800);return ()=>clearTimeout(t)}},[notice]);
+  const formatButtons=<div className="ui-options flex flex-wrap" role="group" aria-label="Media format">
+    {["all",...Object.keys(TYPE_LABEL)].map(kind=><button type="button" key={kind} onClick={()=>setKindFilter(old=>kind==="all"?[]:old.includes(kind)?old.filter(k=>k!==kind):[...old,kind])} aria-pressed={kind==="all"?!kindFilter.length:kindFilter.includes(kind)}>{kind==="all"?"All formats":TYPE_LABEL[kind as MediaType]}</button>)}
+  </div>;
   const [feedScope,setFeedScope] = useState("Everyone");
   const [query, setQuery] = useState("");
   const groupMode: GroupMode = "none";
@@ -2018,7 +2024,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [friendProfileMobileTab, setFriendProfileMobileTab] = useState<"profile" | "library" | "stats">("profile");
-  const [boardView, setBoardView] = useState<boolean>(true);
+  const [boardView, setBoardView] = useState<boolean>(false);
   const [ownFriendPreviewOpen, setOwnFriendPreviewOpen] = useState(false);
   const [adminFeedbackFilter, setAdminFeedbackFilter] = useState<
     "all" | "suggestion" | "problem" | "new" | "reviewed" | "done"
@@ -2095,6 +2101,18 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const lastAutofillKey = useRef<string>("");
 
   const [cloudLoaded, setCloudLoaded] = useState(false);
+  const launched=useRef("");
+  const [initialPoster,preferPoster]=useState(true);
+  useEffect(()=>{if(!userId||userId!==loadedUserId)return;
+    try{preferPoster(localStorage.getItem("style-chosen:"+userId)!=="yes")}catch{}
+  },[userId,loadedUserId]);
+  useEffect(()=>{
+    if(!userId||loadedUserId!==userId||!cloudLoaded||launched.current===userId)return;
+    launched.current=userId;
+    try{if(!localStorage.getItem("poster-start:"+userId)){setBoardView(false);localStorage.setItem("poster-start:"+userId,"yes")}}catch{}
+    const target=settings.startPage;
+    if(location.pathname==="/"&&target&&target!=="/"&&Object.hasOwn(routes,target))window.history.replaceState(null,"",target);
+  },[userId,loadedUserId,cloudLoaded,settings.startPage]);
   const [saveStatus, setSaveStatus] = useState("");
 
   const importDuplicateIds = useMemo(() => {
@@ -2757,11 +2775,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [feedbackType, setFeedbackType] = useState<"suggestion" | "problem">("suggestion");
   const [feedbackText, setFeedbackText] = useState("");
 
-  const [discoverType, setDiscoverType] = useState<"movie" | "tv">("movie");
-  const [discoverGenres, setDiscoverGenres] = useState<Array<{ id: number; name: string }>>([]);
-  const [discoverGenreId, setDiscoverGenreId] = useState<string>("all");
-  const [discoverResults, setDiscoverResults] = useState<DiscoverCard[]>([]);
-  const [discoverStatus, setDiscoverStatus] = useState("");
+  const [round,rotate]=useState(0);
 
   const [friendActivityRows, setFriendActivityRows] = useState<Array<{ user_id: string; data: any }>>([]);
   const [friendActivityStatus, setFriendActivityStatus] = useState("");
@@ -4160,9 +4174,31 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   /* ================= ACTIONS ================= */
 
-  function addItem(e: React.SyntheticEvent) {
+  function sameTitle(a:MediaItem,b:MediaItem){
+    if(a.type!==b.type)return false;
+    const left=a.tmdbId||a.igdbId||a.anilistId||a.bookKey;
+    const right=b.tmdbId||b.igdbId||b.anilistId||b.bookKey;
+    return left&&right?left===right:a.title.trim().toLowerCase()===b.title.trim().toLowerCase();
+  }
+
+  const [adding,setAdding]=useState(false);
+  const selection=useRef(0);
+  const [applying,setApplying]=useState(false);
+  async function premiere(i:MediaItem){
+    if(i.releaseDate)return i.releaseDate;
+    if(i.tmdbId&&i.tmdbType){
+      const d=await tmdbDetails(i.tmdbId,i.tmdbType);
+      return d.first_air_date||d.release_date;
+    }
+    if(i.type==="anime"&&i.anilistId)return (await anilistDetails(i.anilistId,"ANIME")).releaseDate;
+    if(i.type==="tv"&&autoAutofill){
+      const same=(await tmdbSearch(i.title,"tv")).results?.filter(r=>r.name?.trim().toLowerCase()===i.title.trim().toLowerCase());
+      if(same?.length===1)return same[0].first_air_date;
+    }
+  }
+  async function addItem(e: React.SyntheticEvent) {
     e.preventDefault();
-    if (!form.title) return;
+    if (!form.title?.trim()||adding||applying) return;
 
     const status = (form.status as Status) ?? "planned";
 
@@ -4202,7 +4238,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       type: form.type as MediaType,
       status,
       inTheaters: !!form.inTheaters,
-      dateFinished: finalDate,
+      dateFinished: finalDate, releaseDate:form.releaseDate,bookKey:form.bookKey,
       posterUrl: (form.posterUrl || "").trim() || undefined,
       posterOverrideUrl: (form.posterOverrideUrl || "").trim() || undefined,
       runtime: typeof form.runtime === "number" ? form.runtime : undefined,
@@ -4228,7 +4264,31 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       hoursPlayed: typeof form.hoursPlayed === "number" ? form.hoursPlayed : undefined,
     };
 
-    setItems((p) => [item, ...p]);
+    const matches=items.filter(i=>sameTitle(i,item));
+    const planned=matches.find(i=>i.status==="planned");
+    const prior=matches.find(i=>i.status==="completed");
+    item.releaseDate ||= matches.find(i=>i.releaseDate)?.releaseDate;
+    if(!item.releaseDate&&finalDate&&item.type==="tv"&&autoAutofill){
+      setAdding(true);
+      try{item.releaseDate=await premiere(item)}catch{if(item.tmdbId){notify("Release check failed. Please retry.");return}}
+      finally{setAdding(false)}
+      if(formRef.current!==form||userId!==activeAuthUserRef.current)return;
+    }
+    if(item.releaseDate && isKnownFinishDate(finalDate) && finalDate! < item.releaseDate){
+      notify("Choose a date on or after "+item.releaseDate);return;
+    }
+    if(status==="planned"&&matches.length){notify("Already in your library");return}
+    if(prior&&status==="completed"){
+      item.rewatchCount=Math.max(1,item.rewatchCount||0);
+      item.isPrivate=prior.isPrivate;
+    }
+    if(planned){
+      const updated={...planned,...Object.fromEntries(Object.entries(item).filter(([,v])=>v!==undefined)),
+        id:planned.id,createdAt:planned.createdAt,isPrivate:planned.isPrivate||item.isPrivate,favorite:planned.favorite,
+        tags:uniqTags([...(planned.tags||[]),...tags]),notes:[planned.notes,item.notes].filter(Boolean).join("\n\n")};
+      setItems(prev=>prev.map(i=>i.id===planned.id?updated:i));
+    }else setItems((p) => [item, ...p]);
+    notify((prior&&status==="completed"?"Rewatch logged":planned?"Updated planned entry":"Added to Stack")+" · "+item.title);
 
     setAutofillStatus("");
     setSuggestions([]);
@@ -4289,9 +4349,27 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     });
   }
 
-  function updateItem(id: string, patch: Partial<MediaItem>) {
+  async function updateItem(id: string, patch: Partial<MediaItem>) {
+    const old=items.find(i=>i.id===id);
+    if(!old)return;
+    const next={...old,...patch};
+    const date=isKnownFinishDate(next.dateFinished)?next.dateFinished:next.status==="completed"?todayYMD():"";
+    if(!next.releaseDate&&(next.tmdbId||next.type==="tv"||next.type==="anime")&&date&&(old.dateFinished!==next.dateFinished||old.status!==next.status)){
+      try{
+        const info=await premiere(next);
+        if(activeAuthUserRef.current!==userId)return;
+        next.releaseDate=info;
+        patch={...patch,releaseDate:next.releaseDate};
+      }catch{notify("Could not verify release date. Retry the edit.");return}
+    }
+    if(next.releaseDate&&date&&date<next.releaseDate&&(next.dateFinished!==old.dateFinished||next.status!==old.status)){
+      notify("Not saved. Earliest date is "+next.releaseDate);return;
+    }
+    if(old.status!=="completed"&&next.status==="completed"&&items.some(i=>i.status==="completed"&&sameTitle(i,next)))
+      patch={...patch,rewatchCount:Math.max(1,next.rewatchCount||0)};
     const nowIso = new Date().toISOString();
 
+    notify("Updated · "+old.title);
     setItems((prev) =>
       prev.map((x) => {
         if (x.id !== id) return x;
@@ -4327,7 +4405,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         const curNum = typeof cur === "number" && Number.isFinite(cur) ? cur : undefined;
 
         if (
-          !statusExplicit &&
+          !statusExplicit && (!merged.releaseDate||merged.releaseDate<=todayYMD()) &&
           merged.status !== "completed" &&
           typeof totalNum === "number" &&
           totalNum > 0 &&
@@ -4656,7 +4734,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       setForm((f) => {
         const base = {
           ...f,
-          title: s.title,
+          title: s.title, releaseDate:s.releaseDate,bookKey:s.bookKey,
           posterUrl: s.posterUrl || f.posterUrl,
           runtime: typeof s.runtime === "number" ? s.runtime : f.runtime,
         };
@@ -4730,7 +4808,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   /* ================= AUTO AUTOFILL ================= */
 
   useEffect(() => {
-    if (!autoAutofill) return;
+    if (!autoAutofill||form.bookKey||form.tmdbId||form.anilistId||form.igdbId) return;
     const title = (form.title || "").trim();
     const type = form.type as MediaType;
 
@@ -4779,6 +4857,15 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           );
         };
 
+        if(type==="book"){
+          const res=await fetch("https://openlibrary.org/search.json?limit=12&fields=key,title,author_name,cover_i,first_publish_year,number_of_pages_median,subject&title="+encodeURIComponent(title));
+          if(!res.ok)throw Error("Book search unavailable");
+          const data=await res.json();
+          await pushSuggestions(data.docs.map((b:{key:string;title:string;author_name?:string[];first_publish_year?:number;cover_i?:number;subject?:string[];number_of_pages_median?:number})=>({
+            provider:"openlibrary",key:b.key,bookKey:b.key,title:b.title,subtitle:[b.author_name?.[0],b.first_publish_year].filter(Boolean).join(" · "),
+            posterUrl:b.cover_i?"https://covers.openlibrary.org/b/id/"+b.cover_i+"-L.jpg":undefined,tags:b.subject?.slice(0,5),progressTotal:b.number_of_pages_median
+          })));return;
+        }
         if (type === "movie" || type === "tv") {
           const tmdbType: "movie" | "tv" = type;
           const s = await tmdbSearch(title, tmdbType);
@@ -4801,7 +4888,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
               : undefined;
 
             return {
-              key: `tmdb:${tmdbType}:${r.id}`,
+              key: `tmdb:${tmdbType}:${r.id}`,releaseDate:r.first_air_date||r.release_date,
               provider: "tmdb",
               title: t,
               subtitle:
@@ -4889,7 +4976,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           }
 
           const list: Suggestion[] = results.map((r) => ({
-            key: `anilist:${anilistType}:${r.id}`,
+            key: `anilist:${anilistType}:${r.id}`,releaseDate:r.date,
             provider: "anilist",
             title: r.title,
             posterUrl: r.coverUrl,
@@ -4914,10 +5001,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       cancelled = true;
       if (autofillTimer.current) window.clearTimeout(autofillTimer.current);
     };
-  }, [form.title, form.type, autoAutofill]);
+  }, [form.title, form.type, autoAutofill,form.bookKey,form.tmdbId,form.anilistId,form.igdbId]);
 
   const selectSuggestion = useCallback(
     async (s: Suggestion) => {
+      const token=++selection.current;setApplying(true);
       try {
         setShowSuggest(false);
         setGhostTitle("");
@@ -4945,10 +5033,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
             progressTotal = d.number_of_episodes;
           }
 
+          if(token!==selection.current)return;
           await applySuggestion(
             {
               ...s,
-              posterUrl,
+              releaseDate:s.releaseDate||d.first_air_date||d.release_date,posterUrl,
               tags: tags.length ? tags : s.tags,
               runtime: d.runtime ?? d.episode_run_time?.[0] ?? undefined,
               progressTotal,
@@ -4980,10 +5069,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
               progressTotal = d.volumes;
           }
 
+          if(token!==selection.current)return;
           await applySuggestion(
             {
               ...s,
-              posterUrl: d.coverUrl || s.posterUrl,
+              releaseDate:s.releaseDate||d.releaseDate,posterUrl: d.coverUrl || s.posterUrl,
               tags,
               progressTotal,
               runtime: typeof d.duration === "number" ? d.duration : undefined,
@@ -4994,6 +5084,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         }
 
         if (s.provider === "igdb") {
+          if(token!==selection.current)return;
           await applySuggestion(
             {
               ...s,
@@ -5008,9 +5099,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
         await applySuggestion(s, { keepManualTags: true });
       } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "Unknown error";
-        setAutofillStatus(`Auto-fill error: ${msg}`);
-      }
+        if(token!==selection.current)return;
+        await applySuggestion(s,{keepManualTags:true});
+        setAutofillStatus("Title selected. Some details unavailable.");
+      }finally{if(token===selection.current)setApplying(false)}
     },
     [applySuggestion]
   );
@@ -5047,89 +5139,31 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     };
   }, [settings.soundEffects, settings.soundVolume]);
 
-  useEffect(() => {
-    if (view !== "discover") return;
-
-    let active = true;
-    setDiscoverStatus("Loading genres…");
-
-    tmdbGenreList(discoverType)
-      .then((genres) => {
-        if (!active) return;
-        setDiscoverGenres(genres);
-        setDiscoverStatus("");
-      })
-      .catch((e: unknown) => {
-        if (!active) return;
-        const msg = e instanceof Error ? e.message : "Could not load genres.";
-        setDiscoverStatus(msg);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [view, discoverType]);
-
-  const browseDiscover = useCallback(async () => {
-    try {
-      setDiscoverStatus("Finding titles…");
-      setDiscoverResults([]);
-
-      const genreIds =
-        discoverGenreId === "all"
-          ? []
-          : [Number(discoverGenreId)].filter((n) => Number.isFinite(n));
-      const results = await tmdbDiscoverByGenres(discoverType, genreIds);
-      const genreNameById = new Map(discoverGenres.map((g) => [g.id, g.name]));
-
-      const cards = results.slice(0, 20).map((r) => {
-        const title = (r.title || r.name || "Untitled").trim();
-        return {
-          id: r.id,
-          title,
-          type: discoverType,
-          posterUrl: r.poster_path
-            ? `https://image.tmdb.org/t/p/w500${r.poster_path}`
-            : undefined,
-          year:
-            (discoverType === "movie" ? r.release_date : r.first_air_date)?.slice(0, 4) ||
-            undefined,
-          overview: r.overview,
-          tags: (r.genre_ids ?? [])
-            .map((id) => genreNameById.get(id))
-            .filter((x): x is string => !!x),
-        } satisfies DiscoverCard;
-      });
-
-      setDiscoverResults(cards);
-      setDiscoverStatus(cards.length ? `Found ${cards.length} titles.` : "No results found.");
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "Discover failed.";
-      setDiscoverStatus(msg);
-    }
-  }, [discoverType, discoverGenreId, discoverGenres]);
-
-  const addDiscoverItem = useCallback((card: DiscoverCard) => {
+  const addDiscoverItem = useCallback((card: Result) => {
     const now = new Date().toISOString();
     const item: MediaItem = {
       id: uid(),
-      title: card.title,
+      title: card.title,releaseDate:card.date,
       type: card.type,
       status: "planned",
       tags: card.tags ?? [],
       createdAt: now,
       updatedAt: now,
       posterUrl: card.posterUrl,
-      tmdbId: card.id,
-      tmdbType: card.type,
+      tmdbId: card.type==="movie"||card.type==="tv"?card.id:undefined,
+      tmdbType:card.type==="movie"||card.type==="tv"?card.type:undefined,
+      igdbId:card.type==="game"?card.id:undefined, bookKey:card.bookKey,
+      anilistId:card.type==="anime"||card.type==="manga"?card.id:undefined,
+      anilistType:card.type==="anime"?"ANIME":card.type==="manga"?"MANGA":undefined,
       favorite: false,
       isPrivate: false,
       rewatchCount: 0,
     };
 
-    setItems((prev) => prev.some(i=>i.tmdbType===card.type&&i.tmdbId===card.id)?prev:[item, ...prev]);
-    setDiscoverStatus(`Added ${card.title} to Planned.`);
-  }, []);
+    if(items.some(i=>sameTitle(i,item))){notify("Already in your library");return}
+    setItems(prev=>prev.some(i=>sameTitle(i,item))?prev:[item,...prev]);
+    notify(`Added ${card.title} to Planned.`);
+  }, [items]);
 
   const submitFeedback = useCallback(
     (e: React.SyntheticEvent) => {
@@ -5145,7 +5179,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         status: "new",
       };
 
-      setFeedbackEntries((prev) => [entry, ...prev]);
+      setFeedbackEntries((prev) => [entry, ...prev]);notify("Feedback added");
       setFeedbackText("");
     },
     [feedbackText, feedbackType]
@@ -5255,17 +5289,47 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     return (adminOverview?.members ?? []).find((member) => member.id === selectedAdminMemberId) ?? null;
   }, [adminOverview, selectedAdminMemberId]);
 
+  const [resolved,setResolved]=useState<string[]>([]);
+  const [unread,showResolved]=useState<string[]>([]);
+  useEffect(()=>{
+    setResolved([]);
+    if(!userId||userId!==loadedUserId)return;
+    let live=true;
+    async function refresh(){
+      const {data}=await supabase.from("stack_resolutions").select("user_id,feedback_id");
+      if(live&&data)setResolved(data.map(r=>r.user_id+":"+r.feedback_id));
+    }
+    void refresh();const timer=setInterval(refresh,60000);
+    window.addEventListener("focus",refresh);
+    return ()=>{live=false;clearInterval(timer);window.removeEventListener("focus",refresh)};
+  },[userId,loadedUserId]);
+  async function resolveIssue(f:AdminFeedbackEntry){
+    const {error}=await supabase.from("stack_resolutions").insert({user_id:f.userId,feedback_id:f.id});
+    if(error&&error.code!=="23505"){notify("Resolution failed. Retry.");return}
+    setResolved(old=>[...old,f.userId+":"+f.id]);notify("Marked resolved");
+  }
+  const solved=feedbackEntries.filter(f=>resolved.includes(userId+":"+f.id));
+  const solvedKey=JSON.stringify(solved.map(f=>f.id));
+  useEffect(()=>{
+    const ids=JSON.parse(solvedKey) as string[];
+    showResolved(ids.filter(id=>{try{return !localStorage.getItem("resolved:"+userId+":"+id)}catch{return true}}));
+  },[solvedKey,userId]);
+  const report=solved.find(f=>unread.includes(f.id));
+  function openReport(){
+    for(const id of unread){try{localStorage.setItem("resolved:"+userId+":"+id,"1")}catch{}}
+    showResolved([]);window.history.pushState(null,"","/feedback");window.scrollTo(0,0)
+  }
   const filteredAdminFeedbackRows = useMemo(() => {
-    return adminFeedbackRows.filter((entry) => {
+    return adminFeedbackRows.map(entry=>resolved.includes(entry.userId+":"+entry.id)?{...entry,status:"done" as const}:entry).filter((entry) => {
       if (adminHideDone && entry.status === "done") return false;
       if (adminFeedbackFilter === "all") return true;
       if (adminFeedbackFilter === "suggestion" || adminFeedbackFilter === "problem")
         return entry.type === adminFeedbackFilter;
       return (entry.status ?? "new") === adminFeedbackFilter;
     });
-  }, [adminFeedbackRows, adminFeedbackFilter, adminHideDone]);
+  }, [adminFeedbackRows, adminFeedbackFilter, adminHideDone,resolved]);
 
-  // Admin feedback is intentionally read-only in the browser.
+  // Only the separate resolution table is writable here.
   // Cross-user media JSON is never rewritten from an admin client view.
 
   useEffect(() => {
@@ -5721,7 +5785,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const filtered = useMemo(() => {
     let out = items.filter(i=>(!yearFilter||timelineDateForItem(i).slice(0,4)===yearFilter)&&(!minScore||typeof i.rating==="number"&&i.rating>=Number(minScore))&&(!maxScore||typeof i.rating==="number"&&i.rating<=Number(maxScore)));
 
-    if (kindFilter !== "all") out = out.filter(i=>i.type===kindFilter);
+    if (kindFilter.length) out = out.filter(i=>kindFilter.includes(i.type));
     if (view === "completed") out = out.filter((i) => i.status === "completed");
     if (view === "in_progress") out = out.filter((i) => i.status === "in_progress");
     if (view === "planned") out = out.filter((i) => i.status === "planned");
@@ -6073,7 +6137,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   }, [items, excludeTypes]);
 
   const clearStackFilters = useCallback(() => { setMinScore("");setMaxScore("");setYearFilter("");
-    setKindFilter("all");
+    setKindFilter([]);
     setQuery("");
     setTagFilter("all");
     setFavoriteOnly(false);
@@ -6132,7 +6196,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   const isWideBoard = view === "all" && boardView;
 
-  const libraryStyle = settings.libraryStyle ?? DEFAULT_SETTINGS.libraryStyle;
+  const libraryStyle = initialPoster?"poster":settings.libraryStyle ?? DEFAULT_SETTINGS.libraryStyle;
   const posterSize = settings.posterSize ?? DEFAULT_SETTINGS.posterSize;
   const surfaceStyle: StackSurfaceStyle = "glass";
   const cornerStyle = settings.cornerStyle ?? DEFAULT_SETTINGS.cornerStyle;
@@ -6285,6 +6349,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           .filter(Boolean)
           .join(" ")}
       >
+        <style>{`button:not(:disabled){cursor:pointer;transition:background-color .15s,opacity .15s}button:not(:disabled):active{opacity:.62}button:disabled{opacity:.6}`}</style>
+        {notice&&<div className="fixed z-[9999] top-[calc(env(safe-area-inset-top)+16px)] left-1/2 -translate-x-1/2 rounded-xl bg-white text-black shadow-xl px-4 py-3 w-max max-w-[90vw] pointer-events-none" role="status">{notice}</div>}
+        {report&&!showingVerifiedSessionCache&&<button className="fixed z-[100] top-[calc(env(safe-area-inset-top)+16px)] inset-x-6 mx-auto rounded-xl bg-emerald-900 text-white p-3" onClick={openReport}>Resolved · {report.message.slice(0,60)} · View feedback</button>}
         {showingVerifiedSessionCache ? (
           <div
             className="fixed top-3 right-3 sm:top-4 sm:right-4 z-[70] pointer-events-none"
@@ -6883,7 +6950,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </div>
 
                 <form
-                  onSubmit={addItem}
+                  onKeyDown={e=>{if(e.key==="Enter"&&e.target instanceof HTMLInputElement)e.preventDefault()}}
+                  onSubmit={e=>e.preventDefault()}
                   className="bg-neutral-950/55 backdrop-blur-sm p-5 sm:p-7 rounded-2xl ring-1 ring-neutral-800/80 shadow-lg space-y-5"
                 >
                   <div className="space-y-2">
@@ -6903,11 +6971,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       ) : null}
 
                       <input
-                        aria-label="Title"
+                        aria-label="Title" enterKeyHint="search"
                         value={form.title || ""}
                         onChange={(e) => {
                           const v = e.target.value;
-                          setForm({ ...form, title: v });
+                          selection.current++;setApplying(false);setSuggestions([]);setForm({ ...form, title:v,releaseDate:undefined,bookKey:undefined,tmdbId:undefined,tmdbType:undefined,igdbId:undefined,anilistId:undefined });
                           setShowSuggest(true);
                         }}
                         onFocus={() => setShowSuggest(true)}
@@ -6917,7 +6985,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         onKeyDown={(e) => {
                           if (e.key === "Tab" && ghostTitle) {
                             e.preventDefault();
-                            setForm((f) => ({ ...f, title: ghostTitle }));
+                            if(suggestions[0])void selectSuggestion(suggestions[0]);
                             setGhostTitle("");
                             setShowSuggest(false);
                             setSuggestions([]);
@@ -7054,13 +7122,14 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       label="Type"
                       value={form.type || "movie"}
                       onChange={(v) => {
+                        selection.current++;setApplying(false);
                         setSuggestions([]);
                         setGhostTitle("");
                         setActiveSuggestIdx(0);
 
                         setForm({
                           ...form,
-                          type: v as MediaType,
+                          type: v as MediaType,releaseDate:undefined,bookKey:undefined,
                           tmdbId: undefined,
                           tmdbType: undefined,
                           igdbId: undefined,
@@ -7146,11 +7215,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Text
-                      label="Date watched (optional)"
+                      label="Date watched (optional)" min={form.releaseDate}
                       type="date"
                       value={String(form.dateFinished || "")}
                       onChange={(v) => setForm({ ...form, dateFinished: v })}
-                      helper="If blank: Completed auto-sets to today."
+                      helper={form.releaseDate?"Released "+form.releaseDate:"If blank: Completed auto-sets to today."}
                     />
 
                     {String(form.title || "").trim().length > 0 ? (
@@ -7267,10 +7336,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     </div></details>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <button
-                      type="submit"
+                      type="button" disabled={adding||applying||!form.title?.trim()} onClick={addItem}
                       className="px-4 py-2 rounded-xl stack-good hover:opacity-95"
                     >
-                      Add to Stack
+                      {adding?"Checking date…":applying?"Loading details…":"Add to Stack"}
                     </button>
 
                     <div className="flex gap-3 flex-wrap">
@@ -8479,78 +8548,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           {/* DISCOVER PAGE */}
           {view === "discover" ? (
             <div className="space-y-4 max-w-5xl mx-auto">
-<div className="ui-options flex flex-wrap">{["Browse","For you","Series","Releases"].map(n=><button type="button" key={n} aria-pressed={section===n} onClick={()=>setSection(n)}>{n}</button>)}</div>
-{section==="Browse"&&(              <Panel title="Browse TMDB">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Select
-                    label="Type"
-                    value={discoverType}
-                    onChange={(v) => {
-                      setDiscoverType(v as "movie" | "tv");
-                      setDiscoverGenreId("all");
-                      setDiscoverResults([]);
-                    }}
-                    options={[
-                      { value: "movie", label: "Movies" },
-                      { value: "tv", label: "TV" },
-                    ]}
-                  />
-
-                  <Select
-                    label="Genre"
-                    value={discoverGenreId}
-                    onChange={setDiscoverGenreId}
-                    options={[
-                      { value: "all", label: "All genres" },
-                      ...discoverGenres.map((g) => ({ value: String(g.id), label: g.name })),
-                    ]}
-                  />
-
-                  <label className="block">
-                    <div className="text-xs text-neutral-400 mb-1">Search</div>
-                    <button
-                      type="button"
-                      onClick={browseDiscover}
-                      className="w-full h-[42px] px-4 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15 text-sm"
-                    >
-                      Browse
-                    </button>
-                  </label>
-                </div>
-
-                {discoverStatus ? <div className="text-xs text-neutral-400 mt-3">{discoverStatus}</div> : null}
-
-                {discoverResults.length ? (
-                  <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                    {discoverResults.map((card) => (
-                      <div key={`${card.type}:${card.id}`} className="rounded-2xl bg-neutral-950 border border-neutral-800 overflow-hidden">
-                        <div className="aspect-[2/3] bg-neutral-900">
-                          {card.posterUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={card.posterUrl} alt={card.title} className="w-full h-full object-cover" />
-                          ) : (
-                            <div className="w-full h-full grid place-items-center text-xs text-neutral-600">No cover</div>
-                          )}
-                        </div>
-                        <div className="p-3 space-y-2">
-                          <div className="text-sm font-medium text-neutral-200 line-clamp-2">{card.title}</div>
-                          <div className="text-[11px] text-neutral-500">
-                            {TYPE_LABEL[card.type]}{card.year ? ` • ${card.year}` : ""}
-                          </div>
-                          {card.tags?.length ? <div className="text-[11px] text-neutral-500 line-clamp-1">{card.tags.join(" • ")}</div> : null}
-                          <button
-                            type="button"
-                            onClick={() => addDiscoverItem(card)}
-                            className="w-full text-xs px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/25 hover:bg-emerald-500/20"
-                          >
-                            Add planned
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </Panel>)}
+<div className="ui-options flex flex-wrap">{["Browse","For you","Series","Releases"].map(n=><button type="button" key={n} aria-pressed={section===n} onClick={()=>{if(n==="For you")rotate(v=>v+1);setSection(n)}}>{n}</button>)}</div>
+{section!=="Series"&&<Discovery key={section} items={items} mode={section} add={addDiscoverItem} round={round}/>}
 {section==="For you"&&(                <div className="bg-neutral-950/40 p-4 sm:p-6 rounded-2xl ring-1 ring-neutral-800/80 shadow-sm space-y-3">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-2">
@@ -8559,7 +8558,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         onClick={() => pickForMe("best")}
                         className="px-4 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
                       >
-                        Find recommendations
+                        More movie & TV picks
                       </button>
 
                       <button
@@ -8611,7 +8610,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     </div>
                   ) : null}
                 </div>)}
-{(section==="Series"||section==="Releases")&&<CatalogShelf key={section} items={items} add={addDiscoverItem} upcoming={section==="Releases"}/>}
+{section==="Series"&&<CatalogShelf key={section} items={items} add={addDiscoverItem} upcoming={false}/>}
 
 
 
@@ -8737,7 +8736,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             <div className="text-xs text-neutral-500 mb-1">
-                              {f.type === "problem" ? "Problem" : "Suggestion"} • {new Date(f.createdAt).toLocaleString()}
+                              {resolved.includes(userId+":"+f.id)?"Resolved · ":""}{f.type === "problem" ? "Problem" : "Suggestion"} • {new Date(f.createdAt).toLocaleString()}
                             </div>
                             <div className="text-sm text-neutral-200 whitespace-pre-wrap">{f.message}</div>
                           </div>
@@ -8774,7 +8773,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                   }
                 >
                   <div className="text-xs text-neutral-500 mb-3">
-                    Only the admin account shows this section. It gathers saved Suggestions / Problems from visible Stack data and is intentionally read-only to avoid cross-user writes.
+                    Mark a report resolved to notify its author in Stack.
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,220px)_auto] gap-3 items-end mb-4">
@@ -8809,7 +8808,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                               <div className="text-sm text-neutral-200 whitespace-pre-wrap">{f.message}</div>
                             </div>
                             <div className="shrink-0 text-[11px] px-2.5 py-1.5 rounded-lg border border-white/10 bg-white/[0.04] text-neutral-500">
-                              Read-only
+                              {f.status==="done"?"Resolved":<button className="text-emerald-300 p-2" onClick={()=>resolveIssue(f)}>Resolve</button>}
                             </div>
                           </div>
                         </div>
@@ -9004,8 +9003,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       <div className="rounded-2xl bg-neutral-950/72 border border-white/10 p-4 space-y-3">
                         <Select
                           label="Library layout"
-                          value={settings.libraryStyle ?? DEFAULT_SETTINGS.libraryStyle}
-                          onChange={(v) => updateSettings({ libraryStyle: v as StackLibraryStyle })}
+                          value={libraryStyle}
+                          onChange={(v) => {preferPoster(false);try{localStorage.setItem("style-chosen:"+userId,"yes")}catch{}setBoardView(false);updateSettings({ libraryStyle: v as StackLibraryStyle })}}
                           options={[
                             { value: "detailed", label: "Detailed list" },
                             { value: "poster", label: "Poster grid" },
@@ -9208,6 +9207,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     </div>
 
                     <div className="rounded-2xl bg-neutral-950/72 border border-white/10 p-4 min-h-[152px] space-y-3">
+                      <Select label="Starting page" value={settings.startPage||"/"} onChange={v=>updateSettings({startPage:v})}
+                      options={Object.entries(routes).map(([value,key])=>({value,label:key==="all"?"Library":key.charAt(0).toUpperCase()+key.slice(1).replace("_"," ")}))}/>
                       <Select
                         label="Default All page view"
                         value={settings.defaultBoardView ?? DEFAULT_SETTINGS.defaultBoardView}
@@ -9315,9 +9316,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
               <div className="ui-filter stack-surface rounded-3xl border border-white/10 p-3 sm:p-4 space-y-3">
                   <div className="ui-library-title"><h2>{navMain.find(n=>n.key===view && view!=="all")?.label??"Library"}</h2><span aria-live="polite">{filtered.length} {filtered.length===1?"title":"titles"}</span></div>
 <details><summary className="cursor-pointer text-sm">Advanced search {minScore||maxScore||yearFilter?"· Active":""}</summary><div className="flex flex-wrap gap-3 mt-3">{[{label:"Minimum rating",v:minScore,set:setMinScore},{label:"Maximum rating",v:maxScore,set:setMaxScore},{label:"Tracked year",v:yearFilter,set:setYearFilter}].map(f=><label key={f.label} className="text-xs">{f.label}<input className="block bg-neutral-900 rounded-lg px-3 py-2 mt-1 w-32" type="number" min={0} max={f.label==="Tracked year"?9999:10} step={f.label==="Tracked year"?1:0.1} value={f.v} onChange={e=>f.set(e.target.value)}/></label>)}</div></details>
-                  <div className="ui-options" role="group" aria-label="Media format">
-                    {["all",...Object.keys(TYPE_LABEL)].map(kind=><button type="button" key={kind} onClick={()=>setKindFilter(kind)} aria-pressed={kindFilter===kind}>{kind==="all"?"All formats":TYPE_LABEL[kind as MediaType]}</button>)}
-                  </div>
+                  {formatButtons}
                 <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_220px] gap-3 items-end">
                 <label className="block">
                   <div className="text-xs text-neutral-400 mb-1">Search</div>
@@ -9508,7 +9507,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </button>
               </div>
 
-              <div className="stack-dialog-body space-y-3 p-4">
+              <div className="stack-dialog-body space-y-3 p-4">{formatButtons}
                 <label className="block">
                   <div className="text-xs text-neutral-400 mb-1">Search</div>
                   <input
@@ -9616,7 +9615,7 @@ export function BoardView({
   }, [items]);
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-4">
+    <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3 items-start [&>section]:min-w-0 [&>section]:max-h-[70dvh] [&>section]:overflow-y-auto [overflow-wrap:anywhere]">
       {STATUSES.map((s) => (
         <StatusColumn key={s.id} status={s.id} title={s.label+" · "+byStatus[s.id].length}>
           <div className="space-y-3">
@@ -9638,11 +9637,11 @@ function StatusColumn({ status, title, children }: { status: Status; title: stri
     <section
       ref={setNodeRef}
       className={[
-        "rounded-2xl ring-1 shadow-sm p-3 min-h-[120px]",
+        "rounded-2xl ring-1 shadow-sm px-3 pb-3 min-h-[120px]",
         isOver ? "ring-emerald-500/40 bg-emerald-500/5" : "ring-neutral-800/80 bg-neutral-900/40",
       ].join(" ")}
     >
-      <div className="text-sm font-medium mb-3 text-neutral-200">{title}</div>
+      <div className="sticky top-0 z-10 bg-neutral-900 border-b border-white/10 py-3 text-sm font-medium mb-3 text-neutral-200">{title}</div>
       {children}
     </section>
   );
@@ -9898,6 +9897,9 @@ export function MALRow({
   };
 
   const saveEdit = () => {
+    if(item.releaseDate&&draftDate&&draftDate!==item.dateFinished&&draftDate<item.releaseDate){
+      window.alert("Choose a date on or after "+item.releaseDate);return;
+    }
     const nextTitle = String(draftTitle || "").trim();
     const nextDate = String(draftDate || "").trim();
 
@@ -10071,7 +10073,7 @@ export function MALRow({
                 {isEditing ? (
                   <input
                     type="date"
-                    value={draftDate}
+                    min={item.releaseDate} value={draftDate}
                     onChange={(e) => setDraftDate(e.target.value)}
                     className="w-full rounded-lg bg-neutral-950 border border-neutral-800 px-2 py-1 text-xs outline-none focus:border-neutral-500"
                     title="Date watched"
@@ -10362,7 +10364,7 @@ export function MALRow({
                   {isEditing ? (
                     <input
                       type="date"
-                      value={draftDate}
+                      min={item.releaseDate} value={draftDate}
                       onChange={(e) => setDraftDate(e.target.value)}
                       className="rounded-md bg-neutral-950 border border-neutral-800 px-2 py-[2px] text-xs outline-none focus:border-neutral-500"
                       title="Date watched"
@@ -11032,6 +11034,9 @@ function MediaItemDetailModal({
   };
 
   const saveEditing = () => {
+    if(item.releaseDate&&draftDate&&draftDate!==item.dateFinished&&draftDate<item.releaseDate){
+      window.alert("Choose a date on or after "+item.releaseDate);return;
+    }
     if (!onUpdate) return;
 
     const cleanTitle = draftTitle.trim() || item.title;
@@ -11227,7 +11232,7 @@ function MediaItemDetailModal({
                     <div className="text-xs text-neutral-500 mb-1">Date watched</div>
                     <input
                       type="date"
-                      value={draftDate}
+                      min={item.releaseDate} value={draftDate}
                       onChange={(e) => setDraftDate(e.target.value)}
                       className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2.5 text-sm outline-none focus:border-neutral-500"
                     />
@@ -12653,7 +12658,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 }
 
 function Text({
-  label,
+  min,label,
   value,
   onChange,
   helper,
@@ -12663,13 +12668,13 @@ function Text({
   value: string;
   onChange: (v: string) => void;
   helper?: string;
-  type?: React.HTMLInputTypeAttribute;
+  min?:string; type?: React.HTMLInputTypeAttribute;
 }) {
   return (
     <label className="block">
       <div className="text-xs text-neutral-400 mb-1">{label}</div>
       <input
-        type={type}
+        type={type} min={min}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-base sm:text-sm outline-none focus:border-neutral-500"

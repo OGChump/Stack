@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 type AniListMedia = {
-  id: number;
+  id: number; startDate?:{year?:number;month?:number;day?:number};
   title?: { english?: string | null; romaji?: string | null; native?: string | null } | null;
   coverImage?: { extraLarge?: string | null; large?: string | null; medium?: string | null } | null;
   genres?: string[] | null;
@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
   const query = `query ($search: String, $perPage: Int, $type: MediaType) {
     Page(page: 1, perPage: $perPage) {
       media(search: $search, type: $type, sort: SEARCH_MATCH) {
-        id title { romaji english native } coverImage { extraLarge large medium } genres
+        id startDate { year month day } title { romaji english native } coverImage { extraLarge large medium } genres
       }
     }
   }`;
@@ -45,6 +45,7 @@ export async function GET(req: NextRequest) {
     const rows = Array.isArray(raw.data?.Page?.media) ? raw.data!.Page!.media! : [];
     const results = rows.filter((row) => row?.id).map((row) => ({
       id: row.id,
+      date:row.startDate?.year&&row.startDate.month&&row.startDate.day?[row.startDate.year,row.startDate.month,row.startDate.day].map(v=>String(v).padStart(2,"0")).join("-"):undefined,
       title: row.title?.english || row.title?.romaji || row.title?.native || "",
       coverUrl: row.coverImage?.extraLarge || row.coverImage?.large || row.coverImage?.medium || undefined,
       genres: Array.isArray(row.genres) ? row.genres : [],

@@ -16,6 +16,7 @@ type TmdbSearchResult = {
 type TmdbGenre = { name: string };
 
 type TmdbDetailsResult = {
+  first_air_date?: string; release_date?: string;
   poster_path?: string | null;
   runtime?: number | null;
   episode_run_time?: number[] | null;
