@@ -9480,7 +9480,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" && mobileFiltersOpen ? (
           <div className="sm:hidden fixed inset-0 z-50 bg-black/70" onMouseDown={() => setMobileFiltersOpen(false)}>
             <div
-              className="absolute inset-x-0 bottom-0 rounded-t-3xl stack-mobile-readable-surface border-t border-white/10 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl"
+              className="absolute inset-x-0 bottom-0 max-h-[calc(100dvh-env(safe-area-inset-top))] overflow-y-auto overscroll-contain rounded-t-3xl stack-mobile-readable-surface border-t border-white/10 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl"
               onMouseDown={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-3 mb-4">
@@ -9978,7 +9978,7 @@ export function MALRow({
           aria-modal="true"
         >
           <div
-            className="w-full max-w-2xl rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-hidden"
+            className="w-full max-w-2xl max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-y-auto overscroll-contain"
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
@@ -10688,7 +10688,7 @@ function CardDraggable({
           aria-modal="true"
         >
           <div
-            className="w-full max-w-2xl rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-hidden"
+            className="w-full max-w-2xl max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-y-auto overscroll-contain"
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
@@ -11111,17 +11111,17 @@ function MediaItemDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-end sm:place-items-center bg-black/72 p-0 sm:p-4"
+      className="fixed inset-0 z-50 grid place-items-end sm:place-items-center bg-black/72 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] px-[env(safe-area-inset-left)] sm:p-4 overflow-hidden"
       onMouseDown={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`${item.title} details`}
     >
       <div
-        className="w-full max-w-4xl max-h-[94dvh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-3xl bg-[#080b12] border border-white/10 shadow-2xl overflow-hidden flex flex-col"
+        className="w-full min-h-0 max-w-4xl max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[88vh] rounded-t-3xl sm:rounded-3xl bg-[#080b12] border border-white/10 shadow-2xl overflow-hidden flex flex-col"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/10 bg-black/20">
+        <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 py-3 border-b border-white/10 bg-black/20">
           <div className="min-w-0">
             <div className="text-sm text-neutral-100 font-medium truncate">
               {isEditing ? "Edit entry" : item.title}
@@ -11131,6 +11131,9 @@ function MediaItemDetailModal({
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {isEditing && onUpdate ? (
+              <button type="button" onClick={saveEditing} className="sm:hidden min-h-11 shrink-0 text-xs px-3 rounded-xl stack-good border">Save changes</button>
+            ) : null}
             {!isEditing && onUpdate ? (
               <button
                 type="button"
@@ -11150,7 +11153,7 @@ function MediaItemDetailModal({
           </div>
         </div>
 
-        <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-5 overflow-y-auto stack-mobile-scroll-panel">
+        <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-5 min-h-0 flex-1 overflow-y-auto overscroll-contain stack-mobile-scroll-panel">
           <div className="space-y-3">
             <div className="w-36 sm:w-full max-w-[190px] mx-auto sm:mx-0 aspect-[2/3] rounded-2xl overflow-hidden bg-neutral-900 border border-white/10 shadow-lg shadow-black/20">
               {displayPoster ? (
@@ -11660,7 +11663,7 @@ function FriendReadOnlyRow({
           aria-modal="true"
         >
           <div
-            className="w-full max-w-2xl rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-hidden"
+            className="w-full max-w-2xl max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-y-auto overscroll-contain"
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
