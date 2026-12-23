@@ -265,8 +265,8 @@ body {
   .ui-totals{grid-column:1/-1;justify-content:space-between;width:100%;font-size:11px;gap:4px}
   .ui-totals b{font-size:12px}
   .ui-nav{justify-content:space-between;gap:0;padding-bottom:6px}
-  .ui-nav a:not([data-page=discover],[data-page=settings],[data-page=feedback]){display:none}
-  .ui-nav a{margin:0!important;padding:0 6px;font-size:12px;gap:5px;min-height:42px}
+  .ui-nav a:not([data-page=feed],[data-page=settings],[data-page=feedback]){display:none}
+  .ui-nav a{margin:0!important;padding:0 6px;font-size:12px;gap:5px;min-height:44px}
   .ui-nav svg{width:16px}
   .ui-status,.ui-options{display:flex;flex-wrap:wrap;gap:4px}
   .ui-status a,.ui-options button{flex:1;min-height:40px;font-size:12px;padding:0 9px}
@@ -300,4 +300,30 @@ body {
   .ui-stack .ui-chart-heading select{width:auto}
   .ui-status a:last-child:nth-child(odd){flex-grow:1}
   .ui-stack .stack-poster-card>.p-3>.grid button{font-size:11px}
+}
+
+/* Keep content and controls inside iPhone screen cutouts and the home indicator.
+   Preserve existing bottom navigation and mobile sheet safe-area padding. */
+body {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+@supports (height: 100dvh) {
+  body .min-h-screen {
+    min-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (max-width: 639px) {
+  .ui-dock {
+    padding-left: max(6px, env(safe-area-inset-left, 0px));
+    padding-right: max(6px, env(safe-area-inset-right, 0px));
+  }
+}
+@media (max-width: 960px) and (pointer: coarse) {
+  html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+  .ui-stack :is(input:not([type=checkbox],[type=radio],[type=range]),textarea,select):focus {
+    font-size: max(16px, 1rem);
+  }
 }
