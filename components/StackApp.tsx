@@ -8847,6 +8847,28 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </div>
               </div>
 
+              <div className="stack-installed-refresh rounded-2xl stack-surface border border-white/10 p-3">
+                <button
+                  type="button"
+                  className="w-full min-h-11 rounded-xl bg-white/5 border border-white/10 px-4 py-2 text-sm"
+                  onClick={() => {
+                    if (!userId || !cloudLoaded || loadedUserId !== userId ||
+                        activeAuthUserRef.current !== userId || confirmedUserIdRef.current !== userId ||
+                        savePendingCountRef.current > 0 || cloudDirtyRef.current ||
+                        persistenceFingerprint(items, settings, feedbackEntries) !== lastPersistedFingerprintRef.current) {
+                      window.alert("Wait for Stack to finish saving before refreshing. If cloud sync failed, export your edits first.");
+                      return;
+                    }
+                    if (!window.confirm("Refresh Stack to load the latest version? Finish any open form drafts first.")) return;
+                    const url = new URL(window.location.href);
+                    url.searchParams.set("_stack_refresh", String(Date.now()));
+                    window.location.replace(url.toString());
+                  }}
+                >
+                  Refresh installed app
+                </button>
+              </div>
+
               <div
                 className="stack-settings-tabs rounded-2xl stack-surface border border-white/10 p-2 overflow-x-auto"
                 style={{ gridTemplateColumns: `repeat(${isAdminUser ? 6 : 5}, minmax(120px, 1fr))` }}
@@ -11089,7 +11111,8 @@ function MediaItemDetailModal({
   return (
     <StackDialog label={`${item.title} details`} onClose={onClose} sheet>
       <div className="stack-dialog-panel stack-detail-panel w-full max-w-4xl rounded-t-3xl sm:rounded-3xl bg-[#080b12] border border-white/10 shadow-2xl">
-        <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 py-3 border-b border-white/10 bg-black/20">
+        <div className="stack-detail-header shrink-0">
+        <div className="stack-detail-title shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 py-3 border-b border-white/10 bg-black/20">
           <div className="min-w-0">
             <div className="text-sm text-neutral-100 font-medium truncate">
               {isEditing ? "Edit entry" : item.title}
@@ -11100,7 +11123,7 @@ function MediaItemDetailModal({
           </div>
           <div className="flex items-center gap-2">
             {isEditing && onUpdate ? (
-              <button type="button" onClick={saveEditing} className="sm:hidden min-h-11 shrink-0 text-xs px-3 rounded-xl stack-good border">Save changes</button>
+              <button type="button" onClick={saveEditing} className="stack-browser-header-save sm:hidden min-h-11 shrink-0 text-xs px-3 rounded-xl stack-good border">Save changes</button>
             ) : null}
             {!isEditing && onUpdate ? (
               <button
@@ -11119,6 +11142,18 @@ function MediaItemDetailModal({
               Close
             </button>
           </div>
+        </div>
+
+        {isEditing && onUpdate ? (
+          <div className="stack-app-edit-actions border-b border-white/10 bg-[#080b12]">
+            <button type="button" onClick={saveEditing} className="flex-1 text-sm px-3 py-2 rounded-xl stack-good border">
+              Save changes
+            </button>
+            <button type="button" onClick={cancelEditing} className="flex-1 text-sm px-3 py-2 rounded-xl bg-white/5 border border-white/10">
+              Cancel
+            </button>
+          </div>
+        ) : null}
         </div>
 
         <div className="stack-dialog-body p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-5 content-start">

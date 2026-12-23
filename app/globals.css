@@ -405,3 +405,80 @@ body:has(dialog.stack-dialog[open]) {
   }
   .stack-dialog button { min-height: 44px; }
 }
+
+/* Home Screen mode has no Safari toolbar. Some iOS versions report a taller
+   viewport than the touchable region, so anchor the panel from the top and
+   reserve a real bottom gutter even when the safe-area value is stale or zero. */
+.stack-app-edit-actions, .stack-installed-refresh { display: none; }
+html[data-stack-ios-app="1"] .stack-installed-refresh { display: block; }
+dialog.stack-dialog[data-stack-ios-app="1"][open] {
+  align-items: flex-start;
+  /* Keep an explicit, conservative bottom gutter instead of trusting bottom: 0. */
+  padding: max(12px, env(safe-area-inset-top, 0px))
+    max(8px, env(safe-area-inset-right, 0px))
+    max(56px, calc(env(safe-area-inset-bottom, 0px) + 16px))
+    max(8px, env(safe-area-inset-left, 0px));
+}
+@supports (height: 100svh) {
+  dialog.stack-dialog[data-stack-ios-app="1"][open] {
+    max-height: 100svh;
+    max-width: 100vw;
+  }
+}
+dialog.stack-dialog[data-stack-ios-app="1"] .stack-detail-panel {
+  height: 100%;
+}
+dialog.stack-dialog[data-stack-ios-app="1"] .stack-browser-header-save { display: none; }
+dialog.stack-dialog[data-stack-ios-app="1"] .stack-app-edit-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 8px 12px;
+}
+dialog.stack-dialog[data-stack-ios-app="1"] .stack-dialog-body {
+  scroll-padding-block: 12px;
+}
+dialog.stack-dialog[data-stack-ios-app="1"] :is(input, textarea, select) {
+  scroll-margin-block: 12px;
+}
+dialog.stack-dialog[data-stack-ios-app="1"][data-stack-typing="1"][open] {
+  /* The keyboard is now the lower edge of the visible region. */
+  padding-bottom: 8px;
+}
+dialog.stack-dialog[data-stack-ios-app="1"][data-stack-typing="1"] .stack-detail-panel > .stack-dialog-actions {
+  /* Save and Cancel remain reachable in the top action row while typing. */
+  display: none;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  dialog.stack-dialog[data-stack-ios-app="1"] .stack-detail-header {
+    display: flex;
+    min-width: 0;
+    border-bottom: 1px solid rgba(255,255,255,.1);
+  }
+  dialog.stack-dialog[data-stack-ios-app="1"] .stack-detail-title {
+    flex: 1;
+    min-width: 0;
+    padding-block: 4px;
+    border-bottom: 0;
+  }
+  dialog.stack-dialog[data-stack-ios-app="1"] .stack-app-edit-actions {
+    flex: 0 0 auto;
+    padding: 4px 8px;
+    border-bottom: 0;
+  }
+  dialog.stack-dialog[data-stack-ios-app="1"][open] {
+    padding-top: 8px;
+    padding-bottom: 28px;
+  }
+  dialog.stack-dialog[data-stack-ios-app="1"][data-stack-typing="1"][open] {
+    padding-bottom: 8px;
+  }
+}
+@media (max-width: 639px) {
+  html[data-stack-ios-app="1"] .ui-dock {
+    padding-bottom: max(44px, calc(7px + env(safe-area-inset-bottom, 0px)));
+  }
+  html[data-stack-ios-app="1"] .ui-stack {
+    padding-bottom: max(120px, calc(110px + env(safe-area-inset-bottom, 0px)));
+  }
+}

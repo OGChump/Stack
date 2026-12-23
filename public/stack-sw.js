@@ -33,7 +33,9 @@ self.addEventListener("fetch", (event) => {
 
   // Preserve server responses, redirects, and HTTP errors. Fall back only
   // on a genuine network failure, never to a stale account snapshot.
-  event.respondWith(fetch(request).catch(() => new Response(OFFLINE_SCREEN, {
+  // A cold Home Screen launch must fetch the deployed HTML rather than an
+  // older HTTP-cache entry. Hashed assets and all account requests are untouched.
+  event.respondWith(fetch(request, { cache: "no-store" }).catch(() => new Response(OFFLINE_SCREEN, {
     status: 503,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   })));

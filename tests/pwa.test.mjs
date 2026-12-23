@@ -52,3 +52,10 @@ test("worker ignores auth callbacks, API requests, writes, assets and other orig
   assert.equal(request("/", "POST"), undefined);
   assert.equal(request("/", "GET", "cors"), undefined);
 });
+
+test("ordinary Home Screen navigations bypass the HTTP cache on every launch", async () => {
+  let options;
+  const response = new Response("latest", { status: 200 });
+  assert.equal(await setup(async (_request, init) => { options = init; return response; })("/"), response);
+  assert.equal(options.cache, "no-store");
+});
