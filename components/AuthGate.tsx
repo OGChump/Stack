@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { StackInstallHelp } from "./StackPwa";
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -62,6 +63,8 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
           >
             Continue with GitHub
           </button>
+
+          <StackInstallHelp />
 
           <div className="text-xs text-neutral-500">
             (If you didn’t enable these providers in Supabase Auth, enable at: Authentication → Providers.)
