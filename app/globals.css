@@ -327,3 +327,81 @@ body {
     font-size: max(16px, 1rem);
   }
 }
+
+/* Native dialogs sit in the top layer, independently of the library and dock.
+   Only the body of each panel scrolls; its header and actions never scroll away. */
+dialog.stack-dialog {
+  position: fixed;
+  inset: auto;
+  top: var(--stack-visual-top, 0px);
+  left: var(--stack-visual-left, 0px);
+  width: var(--stack-visual-width, 100vw);
+  height: var(--stack-visual-height, 100vh);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: max(16px, env(safe-area-inset-top, 0px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: hidden;
+  box-sizing: border-box;
+  overscroll-behavior: none;
+}
+dialog.stack-dialog[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+dialog.stack-dialog::backdrop { background: rgba(0, 0, 0, .72); }
+html:has(dialog.stack-dialog[open]),
+body:has(dialog.stack-dialog[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.stack-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
+.stack-dialog-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-block: 12px;
+}
+.stack-dialog-actions { flex: 0 0 auto; }
+.stack-dialog :is(input, textarea, select) { min-width: 0; max-width: 100%; }
+@media (max-width: 639px) {
+  dialog.stack-dialog-sheet[open] {
+    align-items: flex-end;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  .stack-detail-panel { height: 100%; }
+  .stack-dialog :is(input:not([type=checkbox],[type=radio],[type=range]), textarea, select) {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .stack-dialog button { min-height: 44px; }
+  .stack-bg .stack-dialog .stack-mobile-readable-surface.rounded-t-3xl {
+    max-height: 100%;
+    overflow: hidden;
+  }
+}
+@media (pointer: coarse) {
+  .stack-dialog :is(input:not([type=checkbox],[type=radio],[type=range]), textarea, select) {
+    font-size: 16px;
+  }
+  .stack-dialog button { min-height: 44px; }
+}

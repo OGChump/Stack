@@ -7,6 +7,7 @@ const Lists=dynamic(()=>import("./Lists").then(m=>m.Lists));
 const CatalogShelf=dynamic(()=>import("./CatalogShelf").then(m=>m.CatalogShelf));
 import { StackMark, StackNavigation } from "./StackNavigation";
 import { LibraryCharts } from "./LibraryCharts";
+import StackDialog from "./StackDialog";
 import { seriesMinutes } from "@/lib/seriesMinutes";
 import { tmdbSearch, tmdbDetails, tmdbRecommendations, tmdbDiscoverRandom, tmdbTrending, tmdbGenreList, tmdbDiscoverByGenres } from "@/lib/stackCatalog";
 import {normTitle, similarityScore, topTags} from "@/lib/stackMatching";
@@ -6527,11 +6528,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
               border-color: rgba(255,255,255,0.14) !important;
             }
 
-            .stack-mobile-scroll-panel {
-              max-height: min(82dvh, 780px);
-              overflow-y: auto;
-              -webkit-overflow-scrolling: touch;
-            }
           }
         `}</style>
 
@@ -9478,12 +9474,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         </div>
 
         {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" && mobileFiltersOpen ? (
-          <div className="sm:hidden fixed inset-0 z-50 bg-black/70" onMouseDown={() => setMobileFiltersOpen(false)}>
-            <div
-              className="absolute inset-x-0 bottom-0 max-h-[calc(100dvh-env(safe-area-inset-top))] overflow-y-auto overscroll-contain rounded-t-3xl stack-mobile-readable-surface border-t border-white/10 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-3 mb-4">
+          <StackDialog label="Filters" onClose={() => setMobileFiltersOpen(false)} sheet>
+            <div className="stack-dialog-panel w-full max-w-lg rounded-t-3xl stack-mobile-readable-surface border border-white/10 shadow-2xl">
+              <div className="shrink-0 flex items-center justify-between gap-3 p-4 border-b border-white/10">
                 <div>
                   <div className="text-base font-semibold text-neutral-100">Filters</div>
                   <div className="text-xs text-neutral-500">Search, sort, tags, favorites, and view.</div>
@@ -9493,7 +9486,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </button>
               </div>
 
-              <div className="space-y-3">
+              <div className="stack-dialog-body space-y-3 p-4">
                 <label className="block">
                   <div className="text-xs text-neutral-400 mb-1">Search</div>
                   <input
@@ -9523,7 +9516,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 <Toggle label="Favorites only" checked={favoriteOnly} onChange={setFavoriteOnly} />
                 {view === "all" ? <Toggle label="Board view" checked={boardView} onChange={setBoardView} /> : null}
 
-                <div className="grid grid-cols-2 gap-2 pt-2">
+              </div>
+                <div className="stack-dialog-actions grid grid-cols-2 gap-2 p-4 border-t border-white/10">
                   <button type="button" onClick={clearStackFilters} className="text-sm px-3 py-2 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10">
                     Clear filters
                   </button>
@@ -9531,9 +9525,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     Apply
                   </button>
                 </div>
-              </div>
             </div>
-          </div>
+          </StackDialog>
         ) : null}
 
           <StackNavigation mobile main={navMain} actions={navActions} view={view} counts={libraryCounts}/>
@@ -9971,17 +9964,9 @@ export function MALRow({
       ) : null}
 
       {showFullNote ? (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"
-          onMouseDown={() => setShowFullNote(false)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="w-full max-w-2xl max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-y-auto overscroll-contain"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
+        <StackDialog label={`Full note: ${item.title}`} onClose={() => setShowFullNote(false)}>
+          <div className="stack-dialog-panel w-full max-w-2xl rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl">
+            <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
               <div className="text-sm text-neutral-200 font-medium truncate">{item.title}</div>
               <button
                 type="button"
@@ -9991,12 +9976,12 @@ export function MALRow({
                 Close
               </button>
             </div>
-            <div className="p-4">
+            <div className="stack-dialog-body p-4">
               <div className="text-xs text-neutral-500 mb-2">Full note</div>
               <div className="text-sm text-neutral-200 whitespace-pre-wrap leading-relaxed">{item.notes || "—"}</div>
             </div>
           </div>
-        </div>
+        </StackDialog>
       ) : null}
 
       <div className="stack-mobile-item-card rounded-2xl bg-neutral-950/72 ring-1 ring-neutral-800/80 overflow-hidden">
@@ -10681,17 +10666,9 @@ function CardDraggable({
       ) : null}
 
       {showNote ? (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"
-          onMouseDown={() => setShowNote(false)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="w-full max-w-2xl max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-y-auto overscroll-contain"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
+        <StackDialog label={`Edit note: ${item.title}`} onClose={() => setShowNote(false)}>
+          <div className="stack-dialog-panel w-full max-w-2xl rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl">
+            <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
               <div className="text-sm text-neutral-200 font-medium truncate">Note — {item.title}</div>
               <div className="flex items-center gap-2">
                 <button
@@ -10715,7 +10692,7 @@ function CardDraggable({
               </div>
             </div>
 
-            <div className="p-4 space-y-2">
+            <div className="stack-dialog-body p-4 space-y-2">
               <div className="text-[11px] text-neutral-500">Edit note</div>
               <textarea
                 value={draftNote}
@@ -10743,7 +10720,7 @@ function CardDraggable({
               </div>
             </div>
           </div>
-        </div>
+        </StackDialog>
       ) : null}
 
       <div
@@ -11110,17 +11087,8 @@ function MediaItemDetailModal({
     : item.posterOverrideUrl || item.posterUrl;
 
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-end sm:place-items-center bg-black/72 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] px-[env(safe-area-inset-left)] sm:p-4 overflow-hidden"
-      onMouseDown={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${item.title} details`}
-    >
-      <div
-        className="w-full min-h-0 max-w-4xl max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[88vh] rounded-t-3xl sm:rounded-3xl bg-[#080b12] border border-white/10 shadow-2xl overflow-hidden flex flex-col"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
+    <StackDialog label={`${item.title} details`} onClose={onClose} sheet>
+      <div className="stack-dialog-panel stack-detail-panel w-full max-w-4xl rounded-t-3xl sm:rounded-3xl bg-[#080b12] border border-white/10 shadow-2xl">
         <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 py-3 border-b border-white/10 bg-black/20">
           <div className="min-w-0">
             <div className="text-sm text-neutral-100 font-medium truncate">
@@ -11153,7 +11121,7 @@ function MediaItemDetailModal({
           </div>
         </div>
 
-        <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-5 min-h-0 flex-1 overflow-y-auto overscroll-contain stack-mobile-scroll-panel">
+        <div className="stack-dialog-body p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-5 content-start">
           <div className="space-y-3">
             <div className="w-36 sm:w-full max-w-[190px] mx-auto sm:mx-0 aspect-[2/3] rounded-2xl overflow-hidden bg-neutral-900 border border-white/10 shadow-lg shadow-black/20">
               {displayPoster ? (
@@ -11421,26 +11389,8 @@ function MediaItemDetailModal({
               </>
             )}
 
-            {onUpdate || onDelete ? (
-              <div className="sticky bottom-0 flex flex-wrap gap-2 pt-3 pb-1 border-t border-white/10 bg-[#080b12]/95 backdrop-blur">
-                {isEditing && onUpdate ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={saveEditing}
-                      className="text-xs px-4 py-2.5 rounded-xl stack-good border hover:opacity-95"
-                    >
-                      Save changes
-                    </button>
-                    <button
-                      type="button"
-                      onClick={cancelEditing}
-                      className="text-xs px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10"
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
+            {!isEditing && (onUpdate || onDelete) ? (
+              <div className="flex flex-wrap gap-2 pt-3 pb-1 border-t border-white/10">
                   <>
                     {onUpdate ? (
                       <>
@@ -11488,13 +11438,30 @@ function MediaItemDetailModal({
                       </button>
                     ) : null}
                   </>
-                )}
               </div>
             ) : null}
           </div>
         </div>
+        {isEditing && onUpdate ? (
+          <div className="stack-dialog-actions flex flex-wrap gap-2 p-3 sm:px-5 border-t border-white/10 bg-[#080b12]">
+            <button
+              type="button"
+              onClick={saveEditing}
+              className="flex-1 sm:flex-none text-sm px-4 py-2.5 rounded-xl stack-good border hover:opacity-95"
+            >
+              Save changes
+            </button>
+            <button
+              type="button"
+              onClick={cancelEditing}
+              className="flex-1 sm:flex-none text-sm px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : null}
       </div>
-    </div>
+    </StackDialog>
   );
 }
 
@@ -11656,17 +11623,9 @@ function FriendReadOnlyRow({
       ) : null}
 
       {showFullNote ? (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"
-          onMouseDown={() => setShowFullNote(false)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="w-full max-w-2xl max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-y-auto overscroll-contain"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
+        <StackDialog label={`Full note: ${item.title}`} onClose={() => setShowFullNote(false)}>
+          <div className="stack-dialog-panel w-full max-w-2xl rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl">
+            <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-800">
               <div className="text-sm text-neutral-200 font-medium truncate">{item.title}</div>
               <button
                 type="button"
@@ -11676,12 +11635,12 @@ function FriendReadOnlyRow({
                 Close
               </button>
             </div>
-            <div className="p-4">
+            <div className="stack-dialog-body p-4">
               <div className="text-xs text-neutral-500 mb-2">Full note</div>
               <div className="text-sm text-neutral-200 whitespace-pre-wrap leading-relaxed">{visibleNote || "—"}</div>
             </div>
           </div>
-        </div>
+        </StackDialog>
       ) : null}
 
       <div className="stack-mobile-item-card rounded-2xl bg-neutral-950/72 ring-1 ring-neutral-800/80 overflow-hidden">

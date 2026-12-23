@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
+import StackDialog from "@/components/StackDialog";
 
 type Profile = {
   id: string;
@@ -609,10 +610,9 @@ export default function ProfilePage() {
 
       {/* Note modal */}
       {openNote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70" onClick={() => setOpenNote(null)} />
-          <div className="relative w-full max-w-xl rounded-2xl border border-neutral-800 bg-neutral-950 p-5">
-            <div className="flex items-start justify-between gap-4">
+        <StackDialog label={`Full note: ${openNote.title}`} onClose={() => setOpenNote(null)}>
+          <div className="stack-dialog-panel w-full max-w-xl rounded-2xl border border-neutral-800 bg-neutral-950">
+            <div className="shrink-0 flex items-start justify-between gap-4 p-5 border-b border-neutral-800">
               <div className="min-w-0">
                 <div className="text-lg font-semibold truncate">{openNote.title}</div>
                 <div className="text-xs text-neutral-500 mt-1">Full note</div>
@@ -625,11 +625,11 @@ export default function ProfilePage() {
               </button>
             </div>
 
-            <div className="mt-4 whitespace-pre-wrap text-sm text-neutral-200 leading-relaxed">
+            <div className="stack-dialog-body p-5 whitespace-pre-wrap break-words text-sm text-neutral-200 leading-relaxed">
               {openNote.note || "(No note)"}
             </div>
           </div>
-        </div>
+        </StackDialog>
       )}
     </div>
   );
