@@ -14,3 +14,18 @@ test('ignore blank searches and out-of-range pages',()=>{
   assert.equal(catalogURL(input('search/tv?query=%20')),null);
   assert.equal(catalogURL(input('discover/movie?page=501')),null);
 });
+for (const kind of ["movie","tv"]) {
+  test(kind+" accepts any or all genres with dates and sorting",()=>{
+    for(const selection of ["28|12|80","28,12,80",Array.from({length:20},(_,i)=>i+1).join("|")]){
+      const url=catalogURL(input("discover/"+kind+"?sort_by=rating&gte=2020-01-01&with_genres="+encodeURIComponent(selection)));
+      assert.equal(url.searchParams.get("with_genres"),selection);
+      assert.equal(url.searchParams.get("sort_by"),"vote_average.desc");
+      assert.equal(url.searchParams.get((kind==="movie"?"primary_release_date":"first_air_date")+".gte"),"2020-01-01");
+    }
+  });
+}
+test("reject invalid mixed or incomplete genre expressions",()=>{
+  for(const selection of ["2|3,4","1||2","1|","|2","1.2","-1","0","abc",Array(34).fill("1").join(",")]){
+    assert.equal(catalogURL(input("discover/movie?with_genres="+encodeURIComponent(selection))),null);
+  }
+});

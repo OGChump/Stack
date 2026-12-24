@@ -74,3 +74,13 @@ test("low format weights still leave unseen recommendations", () => {
   }));
   assert.equal(nextEight(rank(books, rejected), new Set(), false).length, 8);
 });
+
+import {libraryLookup} from "../lib/discovery.ts";
+test("indexed lookup preserves manual entries, remakes and the latest rewatch",()=>{
+  const items=[{type:"movie",title:"A",tmdbId:3},{type:"movie",title:"A"},{type:"movie",title:"A",tmdbId:9},item];
+  const lookup=libraryLookup(items);
+  for(const type of ["tv","movie","book"]) for(const title of [" A ","Sample","Different"]) for(const id of [0,3,9,10]){
+    const row={type,title,id};
+    assert.equal(lookup(row),items.find(i=>matches(i,row)));
+  }
+});

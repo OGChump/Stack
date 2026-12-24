@@ -8,21 +8,15 @@ import {day,type Result} from "@/lib/discovery";
 const Discovery=dynamic(()=>import("./Discovery"));
 const CatalogShelf=dynamic(()=>import("./CatalogShelf").then(m=>m.CatalogShelf));
 import { StackMark, StackNavigation } from "./StackNavigation";
-import { LibraryCharts } from "./LibraryCharts";
+const LibraryCharts=dynamic(()=>import("./LibraryCharts").then(m=>m.LibraryCharts));
 import StackDialog from "./StackDialog";
 import { seriesMinutes } from "@/lib/seriesMinutes";
-import { tmdbSearch, tmdbDetails, tmdbRecommendations, tmdbDiscoverRandom, tmdbTrending, tmdbGenreList, tmdbDiscoverByGenres } from "@/lib/stackCatalog";
+import { tmdbSearch, tmdbDetails } from "@/lib/stackCatalog";
 import {normTitle, similarityScore, topTags} from "@/lib/stackMatching";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
-import {
-  parseLetterboxdFiles,
-  parseMyAnimeListXml,
-  parseSmartPaste,
-  readMyAnimeListFile,
-  type StackImportCandidate,
-} from "@/lib/stackImporters";
+import type {StackImportCandidate} from "@/lib/stackImporters";
 import {
   DndContext,
   DragEndEvent,
@@ -1142,43 +1136,6 @@ function omitKnownDataKeys(raw: unknown) {
   return obj;
 }
 
-async function anilistRandomManga(): Promise<{ title: string; anilistId: number; posterUrl?: string }> {
-  const page = 1 + Math.floor(Math.random() * 200);
-  const perPage = 25;
-
-  const query = `
-    query ($page: Int, $perPage: Int) {
-      Page(page: $page, perPage: $perPage) {
-        media(type: MANGA, sort: POPULARITY_DESC) {
-          id
-          title { romaji english native }
-          coverImage { extraLarge large medium }
-        }
-      }
-    }
-  `;
-
-  const res = await fetch("https://graphql.anilist.co", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ query, variables: { page, perPage } }),
-  });
-
-  if (!res.ok) throw new Error(`AniList random manga failed (${res.status}).`);
-
-  const json = (await res.json()) as any;
-  const list = (json?.data?.Page?.media ?? []).filter(Boolean);
-  if (!list.length) throw new Error("AniList random manga returned no results.");
-
-  const picked = list[Math.floor(Math.random() * list.length)];
-  const title =
-    (picked?.title?.english || picked?.title?.romaji || picked?.title?.native || "").trim() || "Unknown";
-  const posterUrl =
-    picked?.coverImage?.extraLarge || picked?.coverImage?.large || picked?.coverImage?.medium || undefined;
-
-  return { title, anilistId: picked.id, posterUrl };
-}
-
 function terms(type?:MediaType){
  const reading=type==="book"||type==="manga";
  return {past:reading?"read":type==="game"?"played":"watched",again:reading?"Reread":type==="game"?"Replay":"Rewatch"};
@@ -1299,137 +1256,12 @@ async function anilistDetails(
 
 /* ================= RECOMMENDER HELPERS (TMDB) ================= */
 
-async function anilistRandomAnime(): Promise<{ title: string; anilistId: number; posterUrl?: string }> {
-  const page = 1 + Math.floor(Math.random() * 200);
-  const perPage = 25;
-
-  const query = `
-    query ($page: Int, $perPage: Int) {
-      Page(page: $page, perPage: $perPage) {
-        media(type: ANIME, sort: POPULARITY_DESC) {
-          id
-          title { romaji english native }
-          coverImage { extraLarge large medium }
-        }
-      }
-    }
-  `;
-
-  const res = await fetch("https://graphql.anilist.co", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ query, variables: { page, perPage } }),
-  });
-
-  if (!res.ok) throw new Error(`AniList random failed (${res.status}).`);
-
-  const json = (await res.json()) as any;
-  const list = (json?.data?.Page?.media ?? []).filter(Boolean);
-  if (!list.length) throw new Error("AniList random returned no results.");
-
-  const picked = list[Math.floor(Math.random() * list.length)];
-  const title =
-    (picked?.title?.english || picked?.title?.romaji || picked?.title?.native || "").trim() || "Unknown";
-  const posterUrl =
-    picked?.coverImage?.extraLarge || picked?.coverImage?.large || picked?.coverImage?.medium || undefined;
-
-  return { title, anilistId: picked.id, posterUrl };
-}
-
-
-
 function normTag(s: string) {
   return String(s || "")
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ");
 }
-
-function uniq<T>(arr: T[]) {
-  return Array.from(new Set(arr));
-}
-
-function clamp01(n: number) {
-  return Math.max(0, Math.min(1, n));
-}
-
-function computeTasteProfile(items: MediaItem[]) {
-  const completed = items.filter((i) => i.status === "completed");
-  const rated = completed
-    .filter((i) => typeof i.rating === "number")
-    .sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
-
-  const seeds = items;
-
-  const tagScore = new Map<string, number>();
-  for (const i of seeds) {
-    const w = (i.favorite?3:0)+(i.status==="dropped"?-2:0)+((i.rating??6.2)-6)/2;
-    for (const t of i.tags ?? []) {
-      const k = normTag(t);
-      if (!k) continue;
-      tagScore.set(k, (tagScore.get(k) ?? 0) + w);
-    }
-  }
-
-  const topTags = Array.from(tagScore.entries()).filter(([,v])=>v>0)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 12)
-    .map(([k]) => k);
-
-  const recent = items;
-  const typeCounts = new Map<MediaType, number>();
-  for (const i of recent) typeCounts.set(i.type, (typeCounts.get(i.type) ?? 0) + 1);
-  const total = Math.max(1, recent.length);
-
-  const typePref: Record<MediaType, number> = {
-    movie: (typeCounts.get("movie") ?? 0) / total,
-    tv: (typeCounts.get("tv") ?? 0) / total,
-    anime: (typeCounts.get("anime") ?? 0) / total,
-    manga: (typeCounts.get("manga") ?? 0) / total,
-    book: (typeCounts.get("book") ?? 0) / total,
-    game: (typeCounts.get("game") ?? 0) / total,
-  };
-
-  return { topTags, typePref };
-}
-
-function scoreCandidate(opts: { candidateTags: string[]; userTopTags: string[]; typeBoost: number }) {
-  const cand = uniq(opts.candidateTags.map(normTag)).filter(Boolean);
-  const user = uniq(opts.userTopTags.map(normTag)).filter(Boolean);
-
-  if (!cand.length || !user.length) {
-    return 0.15 + 0.35 * clamp01(opts.typeBoost);
-  }
-
-  const candSet = new Set(cand);
-  let overlap = 0;
-  for (const t of user) if (candSet.has(t)) overlap += 1;
-
-  const overlapScore = overlap / Math.max(1, Math.min(user.length, 8));
-  return 0.65 * clamp01(overlapScore) + 0.35 * clamp01(opts.typeBoost);
-}
-
-function diversifyPicks<T extends { score: number; tags: string[] }>(
-  picks: T[],
-  maxPerTopTag = 2
-) {
-  const out: T[] = [];
-  const tagCounts = new Map<string, number>();
-
-  for (const p of picks) {
-    const primary = normTag(p.tags?.[0] ?? "");
-    if (primary) {
-      const c = tagCounts.get(primary) ?? 0;
-      if (c >= maxPerTopTag) continue;
-      tagCounts.set(primary, c + 1);
-    }
-    out.push(p);
-    if (out.length >= 8) break;
-  }
-
-  return out.length ? out : picks.slice(0, 8);
-}
-
 
 /* ================= IMPORT HELPERS ================= */
 
@@ -2184,6 +2016,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       return;
     }
     try {
+      const { parseSmartPaste } = await import("@/lib/stackImporters");
       const parsed = parseSmartPaste(text, importDefaultYear);
       if (!parsed.length) {
         setImportStatus(
@@ -2202,7 +2035,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       if (!files.length) return;
       setImportStatus("Reading MyAnimeList export…");
       try {
-        const parsed: StackImportCandidate[] = [];
+        const { parseMyAnimeListXml,readMyAnimeListFile } = await import("@/lib/stackImporters");
+      const parsed: StackImportCandidate[] = [];
         for (const file of files) {
           const xml = await readMyAnimeListFile(file);
           parsed.push(...parseMyAnimeListXml(xml));
@@ -2392,7 +2226,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       if (!files.length) return;
       setImportStatus("Reading Letterboxd export…");
       try {
-        const parsed = await parseLetterboxdFiles(files);
+        const { parseLetterboxdFiles } = await import("@/lib/stackImporters");
+      const parsed = await parseLetterboxdFiles(files);
         await enrichAndAppendImportCandidates(parsed, "Letterboxd films");
       } catch (error) {
         setImportStatus(error instanceof Error ? error.message : "Could not read the Letterboxd export.");
@@ -5490,6 +5325,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   }, [items]);
 
   const filtered = useMemo(() => {
+    if (!["all","completed","in_progress","planned","dropped"].includes(view)) return [];
     let out = items.filter(i=>(!yearFilter||timelineDateForItem(i).slice(0,4)===yearFilter)&&(!minScore||typeof i.rating==="number"&&i.rating>=Number(minScore))&&(!maxScore||typeof i.rating==="number"&&i.rating<=Number(maxScore)));
 
     if (kindFilter.length) out = out.filter(i=>kindFilter.includes(i.type));
@@ -5547,9 +5383,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   /* ================= STATS ================= */
 
+  const statsSource = useMemo(() => view === "stats" ? items : [], [view,items]);
   const statsMonthOptions = useMemo(() => {
     const months = new Set<string>();
-    for (const i of items) {
+    for (const i of statsSource) {
       const key = timelineDateForItem(i).slice(0, 7);
       if (key) months.add(key);
     }
@@ -5559,12 +5396,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       { value: "all", label: "All time" },
       ...sorted.map((m) => ({ value: m, label: m })),
     ];
-  }, [items]);
+  }, [statsSource]);
 
   const statsItems = useMemo(() => {
-    return items.filter((i) => !excludeTypes.has(i.type) &&
+    return statsSource.filter((i) => !excludeTypes.has(i.type) &&
       (statsMonth === "all" || timelineDateForItem(i).slice(0, 7) === statsMonth));
-  }, [items, statsMonth, excludeTypes]);
+  }, [statsSource, statsMonth, excludeTypes]);
 
   const statusCounts = useMemo(() => {
     const base: Record<Status, number> = {
@@ -5706,7 +5543,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
     const idx = new Map(months.map((x, i) => [x.key, i]));
 
-    for (const i of items) {
+    for (const i of statsSource) {
       if (i.status !== "completed") continue;
       if (excludeTypes.has(i.type)) continue;
 
@@ -5719,7 +5556,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
     const max = Math.max(1, ...months.map((x) => x.count));
     return { months, max };
-  }, [items, excludeTypes]);
+  }, [statsSource, excludeTypes]);
 
   const bestMonth = useMemo(() => {
     const best = monthlyCompleted.months.reduce(
@@ -5732,7 +5569,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const completionStreak = useMemo(() => {
     const daysSet = new Set<string>();
 
-    for (const i of items) {
+    for (const i of statsSource) {
       if (i.status !== "completed") continue;
       if (excludeTypes.has(i.type)) continue;
 
@@ -5772,10 +5609,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     }
 
     return { longest, current };
-  }, [items, excludeTypes]);
+  }, [statsSource, excludeTypes]);
 
   const gameHoursStats = useMemo(() => {
-    const games = items.filter((i) => i.type === "game" && !excludeTypes.has(i.type));
+    const games = statsSource.filter((i) => i.type === "game" && !excludeTypes.has(i.type));
     const withHours = games.filter(
       (g) => typeof g.hoursPlayed === "number" && (g.hoursPlayed ?? 0) > 0
     );
@@ -5793,10 +5630,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       topGameTitle: top?.title ?? "—",
       topGameHours: top?.hoursPlayed ?? 0,
     };
-  }, [items, excludeTypes]);
+  }, [statsSource, excludeTypes]);
 
   const mostRewatchedItem = useMemo(() => {
-    const best = items
+    const best = statsSource
       .filter((i) => !excludeTypes.has(i.type) && (Number(i.rewatchCount ?? 0) || 0) > 0)
       .slice()
       .sort(
@@ -5807,7 +5644,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     return best
       ? { title: best.title, count: Number(best.rewatchCount ?? 0) || 0 }
       : { title: "—", count: 0 };
-  }, [items, excludeTypes]);
+  }, [statsSource, excludeTypes]);
 
   const yearGenreCompare = useMemo(() => {
     const now = new Date();
@@ -5818,7 +5655,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
     const countTags = (start: string, end?: string) => {
       const map = new Map<string, number>();
-      for (const i of items) {
+      for (const i of statsSource) {
         if (i.status !== "completed") continue;
         if (excludeTypes.has(i.type)) continue;
 
@@ -5841,7 +5678,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     const lastYearTop = countTags(lastYearStart, lastYearEnd);
 
     return { thisYearTop, lastYearTop, year: y };
-  }, [items, excludeTypes]);
+  }, [statsSource, excludeTypes]);
 
   const clearStackFilters = useCallback(() => { setMinScore("");setMaxScore("");setYearFilter("");
     setKindFilter([]);

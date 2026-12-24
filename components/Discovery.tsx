@@ -4,7 +4,7 @@ import { supabase } from "@/lib/supabaseClient";
 import type { MediaItem } from "./StackApp";
 import {
   day,
-  matches,
+  libraryLookup,
   rank,
   weight,
   nextEight,
@@ -61,6 +61,7 @@ export default function Discovery({
   mode: string;
   round: number;
 }) {
+  const lookup = React.useMemo(() => libraryLookup(items), [items]);
   const picks = mode === "For you",
     releases = mode === "Releases";
   const [kind, select] = useState<Kind | "all">(
@@ -71,7 +72,10 @@ export default function Discovery({
     [to, end] = useState("");
   const [period, range] = useState("both"),
     [page, turn] = useState(1),
-    [genre, filter] = useState("");
+    [selectedGenres, filter] = useState<number[]>([]),
+    [matchAll, setMatchAll] = useState(false);
+  const genre=selectedGenres.join(matchAll ? "," : "|");
+  const genreCache=useRef(new Map<Kind,Genre[]>());
   const [genres, options] = useState<Genre[]>([]),
     [similar, choose] = useState("");
   const [rows, show] = useState<Result[]>([]),
@@ -112,7 +116,7 @@ export default function Discovery({
             : r.type === "movie" || r.type === "tv") &&
           !history.current.has(titleKey(r)) &&
           !usedExtra.current.has(titleKey(r)) &&
-          !items.some((i) => matches(i, r)) &&
+          !lookup(r) &&
           !uniqueTitles.has(titleKey(r)) &&
           uniqueTitles.add(titleKey(r)),
       );
@@ -300,14 +304,16 @@ export default function Discovery({
                 : undefined,
             }));
           }
-          const seeds = (focus ? [focus] : list)
+          const seeds = !picks ? [] : (focus ? [focus] : list)
             .filter(
               (i) => i.type === type && i.tmdbId && (focus || weight(i) > 0),
             )
             .sort((a, b) => weight(b) - weight(a));
           const seed = seeds[round % seeds.length];
           const [meta, rec, res] = await Promise.all([
-            tmdb("genre/" + type + "/list").catch(() => null),
+            genreCache.current.has(type)
+              ? {genres:genreCache.current.get(type)}
+              : tmdb("genre/" + type + "/list").catch(() => null),
             picks && seed
               ? tmdb(type + "/" + seed.tmdbId + "/recommendations").catch(
                   () => null,
@@ -316,7 +322,10 @@ export default function Discovery({
             tmdb("discover/" + type + "?" + params).catch(() => null),
           ]);
           const names: Genre[] = meta?.genres || [];
-          if (!signal.aborted && kind === type) options(names);
+          if (!signal.aborted && names.length) {
+            genreCache.current.set(type,names);
+            if (kind === type) options(names);
+          }
           if (!res && !rec) throw Error();
           return [
             ...(rec ? cards(rec.results, "Similar to " + seed.title) : []),
@@ -451,7 +460,7 @@ export default function Discovery({
             result.filter(
               (r) =>
                 r.type === k &&
-                !list.some((i) => matches(i, r)) &&
+                !lookup(r) &&
                 !history.current.has(titleKey(r)),
             ).length >= 8;
           if (!enough)
@@ -521,26 +530,28 @@ export default function Discovery({
   const grid = (cards: Result[]) => (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
       {cards.map((r) => {
-        const found = items.find((i) => matches(i, r));
+        const found = lookup(r);
         return (
           <article
             key={key(r)}
             className="flex flex-col rounded-2xl overflow-hidden border border-white/10 bg-black/20"
           >
             <div className="aspect-[2/3] bg-white/5">
-              {r.posterUrl ? (
+              {r.posterUrl && (
                 <img
-                  loading="lazy"
+                  loading="lazy" decoding="async"
                   alt=""
                   className="w-full h-full object-cover"
-                  onError={(e) => (e.currentTarget.style.display = "none")}
+                  onError={(e) => {
+                    e.currentTarget.hidden=true;
+                    e.currentTarget.parentElement?.querySelector("span")?.removeAttribute("hidden");
+                  }}
                   src={r.posterUrl}
                 />
-              ) : (
-                <span className="grid place-items-center h-full p-3 text-center bg-gradient-to-br from-emerald-950 to-slate-900">
+              )}
+              <span hidden={!!r.posterUrl} className="grid place-items-center h-full p-3 text-center bg-gradient-to-br from-emerald-950 to-slate-900">
                   {r.title}
                 </span>
-              )}
             </div>
             <div className="flex flex-col flex-1 gap-2 p-3">
               <strong className="text-sm line-clamp-2">{r.title}</strong>
@@ -550,19 +561,6 @@ export default function Discovery({
               <span className="text-xs line-clamp-2">
                 {r.reason || r.tags?.join(" · ")}
               </span>
-              {picks && r.type === "movie" && (
-                <a
-                  href={
-                    "https://www.rottentomatoes.com/search?search=" +
-                    encodeURIComponent(r.title)
-                  }
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs underline text-emerald-300 py-2"
-                >
-                  Popcornmeter ↗
-                </a>
-              )}
               <button
                 disabled={!!found}
                 className="mt-auto rounded-xl min-h-11 text-sm bg-emerald-500/15"
@@ -587,8 +585,8 @@ export default function Discovery({
             value={kind}
             onChange={(e) => {
               select(e.target.value as typeof kind);
-              filter("");
-              options([]);
+              filter([]);
+              options(genreCache.current.get(e.target.value as Kind) ?? []);
             }}
           >
             {mode !== "Browse" && <option value="all">All formats</option>}
@@ -667,22 +665,34 @@ export default function Discovery({
                 onChange={(e) => end(e.target.value)}
               />
             </label>
-            {(kind === "movie" || kind === "tv") && (
-              <label>
-                Genre
-                <select
-                  className={control}
-                  value={genre}
-                  onChange={(e) => filter(e.target.value)}
-                >
-                  <option value="">All genres</option>
-                  {genres.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {(kind === "movie" || kind === "tv") && genres.length > 0 && (
+              <details className="col-span-full min-w-0 rounded-xl border border-white/15 bg-black/20 px-3">
+                <summary className="cursor-pointer py-3 text-sm font-medium">
+                  Genres · {selectedGenres.length ? genres.filter(g=>selectedGenres.includes(g.id)).map(g=>g.name).join(", ") : "All genres"}
+                </summary>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 py-2">
+                  <div className="flex gap-1" role="group" aria-label="Match genres">
+                    {[false,true].map(all=>(
+                      <button key={String(all)} type="button" aria-pressed={matchAll===all}
+                        onClick={()=>setMatchAll(all)}
+                        className={"min-h-11 rounded-lg px-3 font-semibold "+(matchAll===all?"bg-emerald-300 text-emerald-950":"bg-white/10 text-white")}>
+                        {all?"Match all":"Match any"}
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" disabled={!selectedGenres.length} onClick={()=>filter([])} className="min-h-11 px-2 underline">Clear genres</button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 pb-3" role="group" aria-label="Genres">
+                  {genres.map(g=>{
+                    const active=selectedGenres.includes(g.id);
+                    return <button type="button" key={g.id} aria-pressed={active}
+                      onClick={()=>filter(prev=>prev.includes(g.id)?prev.filter(id=>id!==g.id):[...prev,g.id].sort((a,b)=>a-b))}
+                      className={"min-h-11 text-sm px-2 py-2 rounded-xl border text-left "+(active?"border-emerald-200 bg-emerald-300 text-emerald-950 font-semibold":"border-white/20 bg-neutral-900 text-white")}>
+                      {active&&<span aria-hidden="true">✓ </span>}{g.name}
+                    </button>
+                  })}
+                </div>
+              </details>
             )}
           </>
         )}

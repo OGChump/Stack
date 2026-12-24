@@ -18,6 +18,29 @@ export function matches(a: MediaItem, b: Result) {
     ? id === (b.bookKey || b.id)
     : a.title.trim().toLowerCase() === b.title.trim().toLowerCase();
 }
+// Index once per batch, preserving title matching for manually logged titles
+// and provider IDs for remakes with identical names.
+export function libraryLookup(items: MediaItem[]) {
+  const byId = new Map<string, number>();
+  const manual = new Map<string, number>();
+  const all = new Map<string, number>();
+  for (let n = items.length - 1; n >= 0; n--) {
+    const item = items[n];
+    const id = item.tmdbId || item.igdbId || item.anilistId || item.bookKey;
+    const title = item.type + ":" + item.title.trim().toLowerCase();
+    all.set(title, n);
+    if (id) byId.set(item.type + ":" + id, n);
+    else manual.set(title, n);
+  }
+  return (r: Result): MediaItem | undefined => {
+    const id = r.bookKey || r.id;
+    const title = r.type + ":" + r.title.trim().toLowerCase();
+    const index = id
+      ? Math.min(byId.get(r.type + ":" + id) ?? items.length, manual.get(title) ?? items.length)
+      : all.get(title);
+    return index === undefined ? undefined : items[index];
+  };
+}
 export function weight(i: MediaItem) {
   const rating =
     typeof i.rating === "number"
@@ -35,6 +58,7 @@ export function weight(i: MediaItem) {
   );
 }
 export function rank(rows: Result[], items: MediaItem[], focus?: MediaItem) {
+  const lookup = libraryLookup(items);
   const scores = new Map<string, number>();
   const keys = (i: { type: Kind; tags?: string[] }) => [
     ":" + i.type,
@@ -51,7 +75,7 @@ export function rank(rows: Result[], items: MediaItem[], focus?: MediaItem) {
     return Math.sign(n) * Math.log1p(Math.abs(n));
   };
   return rows
-    .filter((r) => !items.some((i) => matches(i, r)))
+    .filter((r) => !lookup(r))
     .map((r, n) => {
       const [type, ...tags] = keys(r);
       const common = tags

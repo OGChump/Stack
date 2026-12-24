@@ -35,7 +35,10 @@ export function catalogURL(input: URL) {
     }
     const genres = params.get("with_genres");
     if (genres) {
-      if (!/^\d{1,9}(,\d{1,9}){0,10}$/.test(genres)) return null;
+      // TMDB accepts comma for intersection and pipe for union.
+      const separator = genres.includes("|") ? "|" : ",";
+      const ids = genres.split(separator);
+      if (ids.length > 32 || ids.some(id => !/^[1-9]\d{0,8}$/.test(id))) return null;
       url.searchParams.set("with_genres",genres);
     }
   }
