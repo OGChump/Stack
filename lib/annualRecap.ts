@@ -1,4 +1,4 @@
-export type RecapPoint = {title:string;date:string;type:string;rating?:number;tags?:string[];minutes?:number;favorite?:boolean};
+export type RecapPoint = {title:string;date:string;type:string;rating?:number;tags?:string[];minutes?:number;missing?:boolean;estimated?:boolean;favorite?:boolean};
 export const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 export function annualRecap(points:RecapPoint[],year:string) {
   const bins=MONTHS.map(()=>[] as RecapPoint[]);

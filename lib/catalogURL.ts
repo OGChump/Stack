@@ -3,6 +3,11 @@ export function catalogURL(input: URL) {
   if (!/^(?:collection\/[1-9]\d{0,11}|(?:movie|tv)\/[1-9]\d{0,11}(?:\/recommendations)?|(?:search|discover)\/(?:movie|tv)|genre\/(?:movie|tv)\/list|trending\/(?:movie|tv)\/week)$/.test(path)) return null;
   const url = new URL("https://api.themoviedb.org/3/" + path);
   const params = input.searchParams;
+  if (params.has("seasonStart")) {
+    const first=Number(params.get("seasonStart"));
+    if (!/^tv\/\d+$/.test(path)||!Number.isInteger(first)||first<1||first>300) return null;
+    url.searchParams.set("append_to_response",Array.from({length:5},(_,n)=>"season/"+(first+n)).join(","));
+  }
   if (path.startsWith("search/")) {
     const title = params.get("query")?.trim();
     if (!title || title.length > 500) return null;

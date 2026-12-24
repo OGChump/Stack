@@ -29,3 +29,7 @@ test("reject invalid mixed or incomplete genre expressions",()=>{
     assert.equal(catalogURL(input("discover/movie?with_genres="+encodeURIComponent(selection))),null);
   }
 });
+test("runtime lookup requests bounded season batches only",()=>{
+ assert.equal(catalogURL(input("tv/123?seasonStart=6")).searchParams.get("append_to_response"),"season/6,season/7,season/8,season/9,season/10");
+ for(const path of ["movie/42?seasonStart=1","tv/1?seasonStart=0","tv/1?seasonStart=500","tv/1?seasonStart=1.5"])assert.equal(catalogURL(input(path)),null);
+});

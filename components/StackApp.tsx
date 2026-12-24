@@ -11,7 +11,8 @@ const CatalogShelf=dynamic(()=>import("./CatalogShelf").then(m=>m.CatalogShelf))
 import { StackMark, StackNavigation } from "./StackNavigation";
 const LibraryCharts=dynamic(()=>import("./LibraryCharts").then(m=>m.LibraryCharts));
 import StackDialog from "./StackDialog";
-import { seriesMinutes } from "@/lib/seriesMinutes";
+import { completionDay, statsDate, minutesLabel, timeKey } from "@/lib/seriesMinutes";
+import {useRuntimeStats, TimeDetails} from "./TimeStats";
 import { tmdbSearch, tmdbDetails } from "@/lib/stackCatalog";
 import {normTitle, similarityScore, topTags} from "@/lib/stackMatching";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -88,6 +89,7 @@ export type MediaItem = {
   rewatchCount?: number;
   runtime?: number;
   runtimeUnit?: "episode";
+  loggedMinutes?: number;
   status: Status;
   tags: string[];
   createdAt: string;
@@ -1375,7 +1377,7 @@ async function matchImportWithTmdb(
     runtime:
       tmdbType === "movie" && typeof details.runtime === "number"
         ? details.runtime
-        : candidate.runtime,
+        : details.episode_run_time?.[0] ?? candidate.runtime,
     progressTotal,
     progressCur,
     matchConfidence: best.score,
@@ -4296,7 +4298,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           ...f,
           title: s.title, releaseDate:s.releaseDate,bookKey:s.bookKey,
           posterUrl: s.posterUrl || f.posterUrl,
-          runtime: typeof s.runtime === "number" ? s.runtime : f.runtime,
+          runtime: s.runtime,
         };
 
         if (s.provider === "tmdb") {
@@ -5388,7 +5390,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const statsMonthOptions = useMemo(() => {
     const months = new Set<string>();
     for (const i of statsSource) {
-      const key = timelineDateForItem(i).slice(0, 7);
+      const key = statsDate(i).slice(0, 7);
       if (key) months.add(key);
     }
 
@@ -5401,7 +5403,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   const statsItems = useMemo(() => {
     return statsSource.filter((i) => !excludeTypes.has(i.type) &&
-      (statsMonth === "all" || timelineDateForItem(i).slice(0, 7) === statsMonth));
+      (statsMonth === "all" || statsDate(i).slice(0, 7) === statsMonth));
   }, [statsSource, statsMonth, excludeTypes]);
 
   const statusCounts = useMemo(() => {
@@ -5426,7 +5428,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const avgByType = useMemo(() => {
     const map = new Map<MediaType, { sum: number; count: number }>();
     for (const i of statsItems) {
-      if (typeof i.rating !== "number") continue;
+      if (i.status !== "completed" || typeof i.rating !== "number" || !Number.isFinite(i.rating) || i.rating < 0 || i.rating > 10) continue;
       const cur = map.get(i.type) ?? { sum: 0, count: 0 };
       cur.sum += i.rating;
       cur.count += 1;
@@ -5441,57 +5443,24 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       .sort((a, b) => b.avg - a.avg);
   }, [statsItems]);
 
-  const totalCompleted = useMemo(() => {
-    return statsItems.filter((i) => {
-      if (excludeTypes.has(i.type)) return false;
-      return i.status === "completed";
-    }).length;
-  }, [statsItems, excludeTypes]);
-
-  const totalRuntimeMinutesCompleted = useMemo(() => {
-    let sum = 0;
-
-    for (const i of statsItems) {
-      if (i.status !== "completed") continue;
-      if (excludeTypes.has(i.type)) continue;
-
-      if (i.type === "game") {
-        const h = typeof i.hoursPlayed === "number" ? i.hoursPlayed : undefined;
-        if (typeof h === "number" && Number.isFinite(h) && h > 0) sum += h * 60;
-        continue;
-      }
-
-      if (i.type === "movie") {
-        if (
-          typeof i.runtime === "number" &&
-          Number.isFinite(i.runtime) &&
-          i.runtime > 0
-        )
-          sum += i.runtime;
-        continue;
-      }
-
-      if (i.type === "tv" || i.type === "anime") {
-        sum += seriesMinutes(i);
-        continue;
-      }
+  const totalCompleted=statusCounts.completed;
+  const timing=useRuntimeStats(statsSource);
+  const completedPoints=useMemo(()=>statsSource.filter(i=>i.status==="completed"&&!excludeTypes.has(i.type)).map(i=>{
+    const info=timing.report.get(i.id);
+    return {title:i.title,date:statsDate(i),type:TYPE_LABEL[i.type],rating:i.rating,tags:uniqTags(i.tags||[]),minutes:info?.minutes||0,missing:info?.missing,estimated:info?.estimated,favorite:i.favorite};
+  }),[statsSource,excludeTypes,timing.report]);
+  const periodPoints=useMemo(()=>statsMonth==="all"?completedPoints:completedPoints.filter(i=>i.date.startsWith(statsMonth)),[completedPoints,statsMonth]);
+  const totalRuntimeMinutesCompleted = periodPoints.reduce((sum,i)=>sum+i.minutes,0);
+  const rewatchTotals=useMemo(()=>{
+    const repeated=new Set<string>();
+    let rewatches=0;
+    for(const i of statsItems){
+      if(i.status!=="completed")continue;
+      const n=Math.max(0,Math.floor(i.rewatchCount||0));
+      if(n){rewatches+=n;repeated.add(timeKey(i))}
     }
-
-    return Math.round(sum);
-  }, [statsItems, excludeTypes]);
-
-  const rewatchTotals = useMemo(() => {
-    let rewatches = 0;
-    let itemsRewatched = 0;
-    for (const i of statsItems) {
-      const c = Math.max(0, Number(i.rewatchCount ?? 0) || 0);
-      if (c > 0) {
-        itemsRewatched += 1;
-        rewatches += c;
-      }
-    }
-    return { itemsRewatched, rewatches };
-  }, [statsItems]);
+    return {rewatches,itemsRewatched:repeated.size};
+  },[statsItems]);
 
   const topTags = useMemo(() => {
     const map = new Map<string, number>();
@@ -5499,7 +5468,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       if (i.status !== "completed") continue;
       if (excludeTypes.has(i.type)) continue;
 
-      for (const t of i.tags ?? []) {
+      for (const t of uniqTags(i.tags ?? [])) {
         const k = String(t || "").trim();
         if (!k) continue;
         map.set(k, (map.get(k) ?? 0) + 1);
@@ -5511,23 +5480,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       .slice(0, 12);
   }, [statsItems, excludeTypes]);
 
-  const genreCounts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const i of statsItems) {
-      if (i.status !== "completed") continue;
-      if (excludeTypes.has(i.type)) continue;
-
-      for (const t of i.tags ?? []) {
-        const k = String(t || "").trim();
-        if (!k) continue;
-        map.set(k, (map.get(k) ?? 0) + 1);
-      }
-    }
-    return Array.from(map.entries())
-      .map(([label, value]) => ({ label, value }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 8);
-  }, [statsItems, excludeTypes]);
+  const genreCounts = useMemo(()=>topTags.slice(0,8).map(({tag,count})=>({label:tag,value:count})),[topTags]);
 
   const monthlyCompleted = useMemo(() => {
     const now = new Date();
@@ -5548,7 +5501,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       if (i.status !== "completed") continue;
       if (excludeTypes.has(i.type)) continue;
 
-      const dateStr = timelineDateForItem(i).slice(0, 7);
+      const dateStr = statsDate(i).slice(0, 7);
       if (!dateStr) continue;
 
       const pos = idx.get(dateStr);
@@ -5574,7 +5527,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       if (i.status !== "completed") continue;
       if (excludeTypes.has(i.type)) continue;
 
-      const day = timelineDateForItem(i).slice(0, 10);
+      const day = completionDay(i);
       if (day) daysSet.add(day);
     }
 
@@ -5601,21 +5554,22 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
     const today = todayYMD();
     let current = 0;
-    const cursor = new Date(today + "T00:00:00");
+    const cursor = new Date(today + "T00:00:00Z");
     while (true) {
       const key = cursor.toISOString().slice(0, 10);
       if (!daysSet.has(key)) break;
       current += 1;
-      cursor.setDate(cursor.getDate() - 1);
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
     }
 
     return { longest, current };
   }, [statsSource, excludeTypes]);
 
   const gameHoursStats = useMemo(() => {
-    const games = statsSource.filter((i) => i.type === "game" && !excludeTypes.has(i.type));
+    const games = statsSource.filter((i) => i.type === "game" && i.status!=="planned" && !excludeTypes.has(i.type))
+      .map(i=>i.loggedMinutes!=null?{...i,hoursPlayed:i.loggedMinutes/60}:i);
     const withHours = games.filter(
-      (g) => typeof g.hoursPlayed === "number" && (g.hoursPlayed ?? 0) > 0
+      (g) => typeof g.hoursPlayed === "number" && Number.isFinite(g.hoursPlayed) && g.hoursPlayed >= 0
     );
 
     const totalHours = withHours.reduce((a, b) => a + (b.hoursPlayed ?? 0), 0);
@@ -5633,25 +5587,24 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     };
   }, [statsSource, excludeTypes]);
 
-  const mostRewatchedItem = useMemo(() => {
-    const best = statsSource
-      .filter((i) => !excludeTypes.has(i.type) && (Number(i.rewatchCount ?? 0) || 0) > 0)
-      .slice()
-      .sort(
-        (a, b) =>
-          (Number(b.rewatchCount ?? 0) || 0) - (Number(a.rewatchCount ?? 0) || 0)
-      )[0];
-
-    return best
-      ? { title: best.title, count: Number(best.rewatchCount ?? 0) || 0 }
-      : { title: "—", count: 0 };
-  }, [statsSource, excludeTypes]);
+  const mostRewatchedItem = useMemo(()=>{
+    const totals=new Map<string,{title:string;count:number}>();
+    let best={title:"—",count:0};
+    for(const i of statsSource){
+      if(i.status!=="completed"||excludeTypes.has(i.type)||!i.rewatchCount)continue;
+      const key=timeKey(i), entry=totals.get(key)??{title:i.title,count:0};
+      entry.count+=Math.max(0,Math.floor(i.rewatchCount));
+      totals.set(key,entry);
+      if(entry.count>best.count)best=entry;
+    }
+    return best;
+  },[statsSource,excludeTypes]);
 
   const yearGenreCompare = useMemo(() => {
     const now = new Date();
     const y = now.getFullYear();
-    const thisYearStart = `${y}-01-01`;
-    const lastYearStart = `${y - 1}-01-01`;
+    const thisYearStart = `${y}-01`;
+    const lastYearStart = `${y - 1}-01`;
     const lastYearEnd = `${y - 1}-12-31`;
 
     const countTags = (start: string, end?: string) => {
@@ -5660,12 +5613,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         if (i.status !== "completed") continue;
         if (excludeTypes.has(i.type)) continue;
 
-        const d = timelineDateForItem(i).slice(0, 10);
+        const d = statsDate(i).slice(0,7);
         if (!d) continue;
         if (d < start) continue;
         if (end && d > end) continue;
 
-        for (const t of i.tags ?? []) {
+        for (const t of uniqTags(i.tags ?? [])) {
           const k = String(t || "").trim();
           if (!k) continue;
           map.set(k, (map.get(k) ?? 0) + 1);
@@ -5675,7 +5628,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       return top ? { tag: top[0], count: top[1] } : { tag: "—", count: 0 };
     };
 
-    const thisYearTop = countTags(thisYearStart);
+    const thisYearTop = countTags(thisYearStart, String(y)+"-12");
     const lastYearTop = countTags(lastYearStart, lastYearEnd);
 
     return { thisYearTop, lastYearTop, year: y };
@@ -6248,7 +6201,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
 {statsSection==="Overview"&&(              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <StatCard
-                  title="Total items"
+                  title="Total entries"
                   value={statsItems.length.toString()}
                   sub={`${statusCounts.completed} completed`}
                 />
@@ -6259,11 +6212,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 />
                 <StatCard
                   title="Logged time"
-                  value={`${(totalRuntimeMinutesCompleted / 60).toFixed(1)}h`}
-                  sub={`${totalRuntimeMinutesCompleted} min`}
+                  value={minutesLabel(totalRuntimeMinutesCompleted)}
+                  sub={`${Math.round(totalRuntimeMinutesCompleted)} min · completed entries`}
                 />
                 <StatCard
-                  title="Rewatches"
+                  title="Repeat logs"
                   value={`${rewatchTotals.rewatches}`}
                   sub={`${rewatchTotals.itemsRewatched} items`}
                 />
@@ -6273,10 +6226,18 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                   sub={`Following ${friendsList.length} • Pending ${outgoingRequests.length}`}
                 />
               </div>) }
-{(statsSection==="Overview"||statsSection==="Annual recap")&&              <LibraryCharts annual={statsSection==="Annual recap"} period={statsMonth}
-                points={items.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating,tags:i.tags,minutes:i.type==="game" ? Math.max(0,i.hoursPlayed??0)*60 : i.type==="movie" ? Math.max(0,i.runtime??0) : i.type==="tv"||i.type==="anime" ? seriesMinutes(i) : 0,favorite:i.favorite}))}
-                filtered={statsItems.filter(i=>i.status==="completed" && !excludeTypes.has(i.type)).map(i=>({title:i.title,date:timelineDateForItem(i),type:TYPE_LABEL[i.type],rating:i.rating}))}
-              />}
+{(statsSection==="Overview"||statsSection==="Annual recap")&&<>
+  {timing.busy&&<div role="status" className="text-sm text-emerald-300">Checking episode lengths… Totals are provisional.</div>}
+  {!timing.busy&&timing.failed>0&&<button onClick={timing.retry} className="text-sm rounded-xl p-3 border border-white/15">{timing.failed} runtime lookups failed. Retry</button>}
+  {statsSection==="Overview"&&<TimeDetails items={statsItems} report={timing.report} save={(id,value)=>{
+    if (!accountDataReady||confirmedUserIdRef.current!==userId||!userId||activeAuthUserRef.current!==userId) return;
+    if(value!==undefined&&(!Number.isFinite(value)||value<0||value>Number.MAX_SAFE_INTEGER)){notify("Choose a valid number of minutes");return}
+    const updatedAt=new Date().toISOString();
+    setItems(prev=>prev.map(i=>i.id===id?{...i,loggedMinutes:value,updatedAt}:i));
+    notify(value===undefined?"Automatic time restored":"Time updated");
+  }}/>}
+  <LibraryCharts annual={statsSection==="Annual recap"} period={statsMonth} points={completedPoints} filtered={periodPoints}/>
+</>}
 {statsSection==="Highlights"&&              <div>
                 <Panel
                   title="Highlights"
@@ -6317,7 +6278,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       sub={`${yearGenreCompare.lastYearTop.count}`}
                     />
                     <MiniStat
-                      label="Most rewatched (all time)"
+                      label="Most repeats (all time)"
                       value={mostRewatchedItem.title}
                       sub={`${mostRewatchedItem.count}`}
                     />
@@ -6451,7 +6412,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                 <details className="mt-3 rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
                   <summary className="cursor-pointer select-none text-xs text-neutral-300">
-                    Average rating (by type)
+                    Average rating (completed by type)
                     <span className="text-neutral-500"> — click to expand</span>
                   </summary>
 
@@ -6523,7 +6484,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         value={form.title || ""}
                         onChange={(e) => {
                           const v = e.target.value;
-                          selection.current++;setApplying(false);setSuggestions([]);setForm({ ...form, title:v,releaseDate:undefined,bookKey:undefined,tmdbId:undefined,tmdbType:undefined,igdbId:undefined,anilistId:undefined });
+                          selection.current++;setApplying(false);setSuggestions([]);setForm({ ...form, title:v,runtime:undefined,releaseDate:undefined,bookKey:undefined,tmdbId:undefined,tmdbType:undefined,igdbId:undefined,anilistId:undefined });
                           setShowSuggest(true);
                         }}
                         onFocus={() => setShowSuggest(true)}
