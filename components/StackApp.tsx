@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
+import { SetStackPassword } from "./EmailAccess";
 import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 const Lists=dynamic(()=>import("./Lists").then(m=>m.Lists));
@@ -8392,6 +8393,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       {userId ? <div className="text-[10px] text-neutral-600 mt-1 break-all">User ID: {userId}</div> : null}
                       <div className="text-[11px] text-neutral-500 mt-2">If this is not your account, log out immediately</div>
                     </div>
+                    {userId && authEmail && <details className="mb-4 rounded-2xl border border-white/15 p-4">
+                      <summary className="cursor-pointer text-sm font-semibold py-2">Email sign-in</summary>
+                      <SetStackPassword key={userId} userId={userId} email={authEmail} />
+                    </details>}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <Text
                         label="Display name"

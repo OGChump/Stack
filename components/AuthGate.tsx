@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { EmailLogin, SetStackPassword } from "./EmailAccess";
 import { StackInstallHelp } from "./StackPwa";
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
 
+  const [recovery, setRecovery] = useState<{id:string;email:string}|null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let mounted = true;
@@ -29,6 +31,11 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       if (!mounted) return;
       received = true;
       clearTimeout(timer);
+      if (_event === "PASSWORD_RECOVERY" && session?.user.email) {
+        setRecovery({id:session.user.id,email:session.user.email});
+      } else {
+        setRecovery(old => old && old.id === session?.user.id ? old : null);
+      }
       setSignedIn(!!session);
       setReady(true);
     });
@@ -48,29 +55,17 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!signedIn) {
+  if (!signedIn || recovery) {
     return (
-      <div className="min-h-screen bg-neutral-950 text-neutral-100 grid place-items-center p-6">
-        <div className="w-full max-w-sm space-y-4 rounded-2xl bg-neutral-900/50 ring-1 ring-neutral-800/80 p-6">
-          <div>
-            <div className="text-lg font-semibold">Sign in</div>
-            <div className="text-sm text-neutral-400">Log in to access your Stack.</div>
-          </div>
-
-          <button
-            onClick={() => supabase.auth.signInWithOAuth({ provider: "github" })}
-            className="w-full px-4 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
-          >
-            Continue with GitHub
-          </button>
-
-          <StackInstallHelp />
-
-          <div className="text-xs text-neutral-500">
-            (If you didn’t enable these providers in Supabase Auth, enable at: Authentication → Providers.)
-          </div>
+      <main className="min-h-dvh bg-neutral-950 text-neutral-100 grid place-items-center px-4 py-12">
+        <div className="w-full min-w-0 max-w-sm space-y-4 rounded-2xl bg-neutral-900/60 ring-1 ring-neutral-800/80 p-5">
+          {recovery ? <>
+            <h1 className="text-xl font-semibold">Reset your Stack password</h1>
+            <SetStackPassword userId={recovery.id} email={recovery.email} onDone={()=>setRecovery(null)} />
+            <button className="min-h-11 text-sm" onClick={()=>setRecovery(null)}>Continue without changing password</button>
+          </> : <><EmailLogin /><StackInstallHelp /></>}
         </div>
-      </div>
+      </main>
     );
   }
 

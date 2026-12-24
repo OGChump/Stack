@@ -72,7 +72,7 @@ export function StackInstallHelp() {
         <li>Open this site in Safari.</li>
         <li>Tap Share, then Add to Home Screen.</li>
         <li>Enable Open as Web App if shown, then tap Add.</li>
-        <li>Open Stack from your Home Screen and sign in with your existing GitHub account.</li>
+        <li>Open Stack from your Home Screen and sign in with your Stack email and password or GitHub.</li>
       </ol>
     </details>
   );
