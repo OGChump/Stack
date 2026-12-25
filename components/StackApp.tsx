@@ -12,7 +12,7 @@ import { StackMark, StackNavigation } from "./StackNavigation";
 const LibraryCharts=dynamic(()=>import("./LibraryCharts").then(m=>m.LibraryCharts));
 import StackDialog from "./StackDialog";
 import { completionDay, statsDate, minutesLabel, timeKey } from "@/lib/seriesMinutes";
-import {useRuntimeStats, TimeDetails} from "./TimeStats";
+import {useRuntimeStats} from "./TimeStats";
 import { tmdbSearch, tmdbDetails } from "@/lib/stackCatalog";
 import {normTitle, similarityScore, topTags} from "@/lib/stackMatching";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -6229,13 +6229,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 {(statsSection==="Overview"||statsSection==="Annual recap")&&<>
   {timing.busy&&<div role="status" className="text-sm text-emerald-300">Checking episode lengths… Totals are provisional.</div>}
   {!timing.busy&&timing.failed>0&&<button onClick={timing.retry} className="text-sm rounded-xl p-3 border border-white/15">{timing.failed} runtime lookups failed. Retry</button>}
-  {statsSection==="Overview"&&<TimeDetails items={statsItems} report={timing.report} save={(id,value)=>{
-    if (!accountDataReady||confirmedUserIdRef.current!==userId||!userId||activeAuthUserRef.current!==userId) return;
-    if(value!==undefined&&(!Number.isFinite(value)||value<0||value>Number.MAX_SAFE_INTEGER)){notify("Choose a valid number of minutes");return}
-    const updatedAt=new Date().toISOString();
-    setItems(prev=>prev.map(i=>i.id===id?{...i,loggedMinutes:value,updatedAt}:i));
-    notify(value===undefined?"Automatic time restored":"Time updated");
-  }}/>}
   <LibraryCharts annual={statsSection==="Annual recap"} period={statsMonth} points={completedPoints} filtered={periodPoints}/>
 </>}
 {statsSection==="Highlights"&&              <div>
