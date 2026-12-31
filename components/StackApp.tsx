@@ -1202,6 +1202,46 @@ function completeProgress(item: MediaItem): MediaItem {
     progressCurOverride: item.progressCurOverride == null ? undefined : current };
 }
 
+type ItemChange = Partial<MediaItem> & { progressStep?: 1 | -1 };
+
+function catalogKey(i: MediaItem) {
+  if (i.type === "tv" && i.tmdbId) return "tv:" + i.tmdbId;
+  if ((i.type === "anime" || i.type === "manga") && i.anilistId) return i.type + ":" + i.anilistId;
+  if (i.type === "book" && i.bookKey && /^\/works\/OL\d+W$/.test(i.bookKey)) return i.bookKey;
+  return "";
+}
+
+async function lookupTotal(i: MediaItem) {
+  if (i.type === "tv" && i.tmdbId) return (await tmdbDetails(i.tmdbId, "tv")).number_of_episodes;
+  if (i.type === "book" && i.bookKey) {
+    const response = await fetch("https://openlibrary.org/search.json?limit=1&fields=key,number_of_pages_median&q=" + encodeURIComponent("key:" + i.bookKey));
+    if (!response.ok) return;
+    const doc = (await response.json()).docs?.[0];
+    return doc?.key === i.bookKey ? Number(doc.number_of_pages_median) : undefined;
+  }
+  if (i.anilistId) {
+    const data = await anilistDetails(i.anilistId, i.type === "anime" ? "ANIME" : "MANGA");
+    return i.type === "anime" ? data.episodes : data.chapters;
+  }
+}
+
+function withCatalogTotal(i: MediaItem, totals: Map<string, number>) {
+  if ((i.progressTotalOverride ?? i.progressTotal ?? 0) > 0) return i;
+  const total = totals.get(catalogKey(i));
+  return total ? { ...i, progressTotal: total, progressTotalOverride: undefined } : i;
+}
+
+function displayProgress(i: MediaItem, totals: Map<string, number>) {
+  const item = withCatalogTotal(i, totals);
+  return item.status === "completed" ? completeProgress(item) : item;
+}
+
+function progressLabel(item: MediaItem, cur?: number, total?: number) {
+  if (total && total > 0) return (cur ?? 0) + " / " + total;
+  if (item.status === "completed") return cur ? cur + " / ?" : "Total unknown";
+  return cur == null ? "—" : String(cur);
+}
+
 /* ================= TMDB ================= */
 
 /* ================= ANILIST GRAPHQL (for progress totals) ================= */
@@ -4181,7 +4221,38 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     });
   }
 
-  async function updateItem(id: string, patch: Partial<MediaItem>) {
+  // Keep inferred totals outside the saved library. Fetch sequentially by provider ID.
+  const [catalogTotals, setCatalogTotals] = useState(() => new Map<string, number>());
+  const catalogRequests = useRef(new Map<string, Promise<number | null | undefined>>());
+  useEffect(() => {
+    if (!autoAutofill || !cloudLoaded || !userId || loadedUserId !== userId) return;
+    let stopped = false;
+    async function fillMissing() {
+      for (const i of items) {
+        if (stopped) return;
+        const key = catalogKey(i);
+        if (!key || i.status !== "completed" || (i.progressTotalOverride ?? i.progressTotal ?? 0) > 0) continue;
+        let request = catalogRequests.current.get(key);
+        const freshLookup = !request;
+        if (!request) {
+          request = lookupTotal(i).catch(() => undefined);
+          catalogRequests.current.set(key, request);
+        }
+        const total = await request;
+        if (stopped) return;
+        if (typeof total === "number" && Number.isSafeInteger(total) && total > 0) {
+          setCatalogTotals(prev => prev.get(key) === total ? prev : new Map(prev).set(key, total));
+        }
+        if (freshLookup) await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+    }
+    void fillMissing();
+    return () => { stopped = true; };
+  }, [items, autoAutofill, cloudLoaded, userId, loadedUserId]);
+
+  async function updateItem(id: string, change: ItemChange) {
+    const {progressStep, ...fields} = change;
+    let patch: Partial<MediaItem> = fields;
     const old=items.find(i=>i.id===id);
     if(!old)return;
     const next={...old,...patch};
@@ -4209,31 +4280,33 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         const merged: MediaItem = { ...x, ...patch, updatedAt: nowIso };
 
         const hadCompleted = x.status === "completed";
-        const nowCompleted = merged.status === "completed";
-        const statusExplicit = Object.prototype.hasOwnProperty.call(patch, "status");
-
-        const getEffectiveProgress = (it: MediaItem) => {
-          if (it.type === "movie") {
-            const d = getMovieProgressDefaults(it);
-            return { cur: d.cur, total: d.total };
-          }
-
-          const cur =
-            typeof it.progressCurOverride === "number" ? it.progressCurOverride : it.progressCur;
-          const total =
-            typeof it.progressTotalOverride === "number"
-              ? it.progressTotalOverride
-              : it.progressTotal;
-          return { cur, total };
+        const before = displayProgress(x, catalogTotals);
+        const {cur: shown, total: limit} = getMovieProgressDefaults(before);
+        const writeCount = (value: number) => {
+          merged.progressCur = value;
+          if (merged.progressCurOverride != null) merged.progressCurOverride = value;
         };
+        if (progressStep && x.type !== "game") {
+          const count = shown ?? 0;
+          const target = Math.max(0, count + progressStep);
+          if (target === count || (progressStep > 0 && limit && count >= limit)) return x;
+          writeCount(target);
+          if (hadCompleted && progressStep < 0) merged.status = "in_progress";
+        } else if (hadCompleted && merged.status === "in_progress" && x.type !== "game") {
+          const current = merged.progressCurOverride ?? merged.progressCur ?? 0;
+          const bound = x.type === "movie" ? 1 : (merged.progressTotalOverride ?? merged.progressTotal) || limit;
+          if (bound && current >= bound) writeCount(0);
+        }
+        const nowCompleted = merged.status === "completed";
+        const statusExplicit = patch.status !== undefined || (hadCompleted && progressStep === -1);
 
         if (!hadCompleted && nowCompleted && !isKnownFinishDate(merged.dateFinished)) {
           merged.dateFinished = todayYMD();
         }
 
-        const progressChanged = ["progressCur", "progressTotal", "progressCurOverride", "progressTotalOverride"]
+        const progressChanged = !!progressStep || ["progressCur", "progressTotal", "progressCurOverride", "progressTotalOverride"]
           .some(key => Object.prototype.hasOwnProperty.call(patch, key));
-        const { cur, total } = getEffectiveProgress(merged);
+        const { cur, total } = getMovieProgressDefaults(withCatalogTotal(merged, catalogTotals));
         const totalNum =
           typeof total === "number" && Number.isFinite(total) ? total : undefined;
         const curNum = typeof cur === "number" && Number.isFinite(cur) ? cur : undefined;
@@ -5354,8 +5427,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       );
     }
 
-    return sortMediaItems(out, sortMode);
-  }, [items, kindFilter, view, query, sortMode, favoriteOnly, tagFilter,minScore,maxScore,yearFilter]);
+    return sortMediaItems(out.map(i => displayProgress(i, catalogTotals)), sortMode);
+  }, [catalogTotals, items, kindFilter, view, query, sortMode, favoriteOnly, tagFilter,minScore,maxScore,yearFilter]);
 
   const grouped = useMemo(() => {
     if (groupMode === "none") return null;
@@ -5383,7 +5456,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   /* ================= STATS ================= */
 
-  const statsSource = useMemo(() => view === "stats" ? items : [], [view,items]);
+  const statsSource = useMemo(() => view === "stats" ? items.map(i => displayProgress(i, catalogTotals)) : [], [view,items,catalogTotals]);
   const statsMonthOptions = useMemo(() => {
     const months = new Set<string>();
     for (const i of statsSource) {
@@ -9047,7 +9120,7 @@ export function BoardView({
 }: {
   items: MediaItem[];
   onDelete: (id: string) => void;
-  onUpdate: (id: string, patch: Partial<MediaItem>) => void;
+  onUpdate: (id: string, patch: ItemChange) => void;
   friendsById: Map<string, string>;
   ratingFormat: RatingFormat;
 }) {
@@ -9100,7 +9173,7 @@ export function MediaPosterGrid({
 }: {
   items: MediaItem[];
   onDelete: (id: string) => void;
-  onUpdate: (id: string, patch: Partial<MediaItem>) => void;
+  onUpdate: (id: string, patch: ItemChange) => void;
   friendsById: Map<string, string>;
   ratingFormat: RatingFormat;
   displayPrefs: ListDisplayPreferences;
@@ -9132,7 +9205,7 @@ function MediaPosterCard({
 }: {
   item: MediaItem;
   onDelete: () => void;
-  onUpdate: (patch: Partial<MediaItem>) => void;
+  onUpdate: (patch: ItemChange) => void;
   friendsById: Map<string, string>;
   ratingFormat: RatingFormat;
   displayPrefs: ListDisplayPreferences;
@@ -9301,7 +9374,7 @@ export function MALRow({
 }: {
   item: MediaItem;
   onDelete: () => void;
-  onUpdate: (patch: Partial<MediaItem>) => void;
+  onUpdate: (patch: ItemChange) => void;
   friendsById?: Map<string, string>;
   ratingFormat?: RatingFormat;
   displayPrefs?: ListDisplayPreferences;
@@ -9385,30 +9458,9 @@ export function MALRow({
       ? item.progressTotalOverride
       : item.progressTotal;
 
-  const hasCur = typeof cur === "number";
-  const hasTotal = typeof total === "number";
-  const progressText = hasCur || hasTotal ? (hasTotal ? `${cur ?? 0} / ${total}` : `${cur ?? 0}`) : "—";
-
-  const effectiveCur = typeof cur === "number" ? cur : 0;
-
-  const usingCurOverride = item.type !== "movie" && typeof item.progressCurOverride === "number";
-
-  const incCur = () => {
-    const t = typeof total === "number" ? total : undefined;
-    const next = t ? Math.min(t, effectiveCur + 1) : effectiveCur + 1;
-
-    if (item.type === "movie") return onUpdate({ progressCur: Math.min(1, next), progressTotal: 1 });
-
-    onUpdate(usingCurOverride ? { progressCurOverride: next } : { progressCur: next });
-  };
-
-  const decCur = () => {
-    const next = Math.max(0, effectiveCur - 1);
-
-    if (item.type === "movie") return onUpdate({ progressCur: Math.min(1, next), progressTotal: 1 });
-
-    onUpdate(usingCurOverride ? { progressCurOverride: next } : { progressCur: next });
-  };
+  const progressText = progressLabel(item, cur, total);
+  const incCur = () => onUpdate({ progressStep: 1 });
+  const decCur = () => onUpdate({ progressStep: -1 });
 
   const isGame = item.type === "game";
   const hoursText = typeof item.hoursPlayed === "number" ? `${item.hoursPlayed.toFixed(1)}h` : "—";
@@ -10070,7 +10122,7 @@ function CardDraggable({
 }: {
   item: MediaItem;
   onDelete: () => void;
-  onUpdate: (patch: Partial<MediaItem>) => void;
+  onUpdate: (patch: ItemChange) => void;
   friendsById?: Map<string, string>;
   ratingFormat?: RatingFormat;
 }) {
@@ -10101,12 +10153,7 @@ function CardDraggable({
       ? item.progressTotalOverride
       : item.progressTotal;
 
-  const progressText =
-    typeof cur === "number" || typeof total === "number"
-      ? typeof total === "number"
-        ? `${cur ?? 0} / ${total}`
-        : `${cur ?? 0}`
-      : "—";
+  const progressText = progressLabel(item, cur, total);
 
   const [showNote, setShowNote] = React.useState(false);
   const [showDetail, setShowDetail] = React.useState(false);
@@ -10335,26 +10382,8 @@ function readOnlyProgressLabel(item: MediaItem) {
     return typeof item.hoursPlayed === "number" ? `${item.hoursPlayed.toFixed(1)}h` : "—";
   }
 
-  const movieProg = getMovieProgressDefaults(item);
-  const cur =
-    item.type === "movie"
-      ? movieProg.cur
-      : typeof item.progressCurOverride === "number"
-      ? item.progressCurOverride
-      : item.progressCur;
-
-  const total =
-    item.type === "movie"
-      ? movieProg.total
-      : typeof item.progressTotalOverride === "number"
-      ? item.progressTotalOverride
-      : item.progressTotal;
-
-  if (typeof cur === "number" || typeof total === "number") {
-    return typeof total === "number" ? `${cur ?? 0} / ${total}` : `${cur ?? 0}`;
-  }
-
-  return "—";
+  const {cur, total} = getMovieProgressDefaults(completeProgress(item));
+  return progressLabel(item, cur, total);
 }
 
 function MediaItemDetailModal({
@@ -10372,7 +10401,7 @@ function MediaItemDetailModal({
   privacy?: ProfilePrivacyOptions;
   friendsById?: Map<string, string>;
   onClose: () => void;
-  onUpdate?: (patch: Partial<MediaItem>) => void;
+  onUpdate?: (patch: ItemChange) => void;
   onDelete?: () => void;
   initialEditing?: boolean;
 }) {
@@ -10659,7 +10688,14 @@ function MediaItemDetailModal({
                     <div className="text-xs text-neutral-500 mb-1">Status</div>
                     <select
                       value={draftStatus}
-                      onChange={(e) => setDraftStatus(e.target.value as Status)}
+                      onChange={(e) => {
+                        const status = e.target.value as Status;
+                        if (item.status === "completed" && status === "in_progress" &&
+                            Number(draftProgressTotal) > 0 && Number(draftProgressCur) >= Number(draftProgressTotal)) {
+                          setDraftProgressCur("0");
+                        }
+                        setDraftStatus(status);
+                      }}
                       className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2.5 text-sm outline-none focus:border-neutral-500"
                     >
                       <option value="completed">Completed</option>
