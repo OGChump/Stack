@@ -10,15 +10,18 @@ export function LibraryCharts({points,filtered,period,annual=false}:{annual?:boo
   const [pick,setPick]=useState(-1);
   const [score,setScore]=useState(-1);
   const [mode,setMode]=useState<"year"|"rolling">("year");
-  const year=years.includes(selected)?selected:years[0];
+  const fixed = !annual && period !== "all";
+  const year=fixed ? period.slice(0,4) : years.includes(selected)?selected:years[0];
   const prior=String(Number(year)-1);
   const recap=annualRecap(points,year??"");
   const prev=annualRecap(points,prior);
   const now=new Date();
   const rollingKeys=months.map((_,i)=>{const d=new Date(now.getFullYear(),now.getMonth()-11+i,1);return {key:String(d.getFullYear())+"-"+String(d.getMonth()+1).padStart(2,"0"),label:months[d.getMonth()]};});
   const labels=mode==="year"?months:rollingKeys.map(d=>d.label);
-  const current=mode==="year"?recap.bins:rollingKeys.map(d=>points.filter(p=>p.date.startsWith(d.key)));
-  const previous=mode==="year"?prev.bins:months.map(()=>[] as Point[]);
+  const scoped=(bins:Point[][])=>!fixed || period.length===4 ? bins :
+    bins.map((bin,index)=>index===Number(period.slice(5))-1?bin:[]);
+  const current=mode==="year"?scoped(recap.bins):rollingKeys.map(d=>points.filter(p=>p.date.startsWith(d.key)));
+  const previous=mode==="year"?scoped(prev.bins):months.map(()=>[] as Point[]);
   const peak=Math.max(1,...[...current,...previous].map(a=>a.length));
   const total=(arr:Point[][])=>arr.reduce((sum,b)=>sum+b.length,0);
   const ratings=Array.from({length:10},()=>[] as Point[]);
@@ -27,14 +30,15 @@ export function LibraryCharts({points,filtered,period,annual=false}:{annual?:boo
   const label=(idx:number)=>idx===0?"0 to 1":"Above "+idx+" through "+(idx+1);
   return <div className="ui-charts">
     {!annual&&<><section className="stack-surface rounded-3xl">
-      <div className="ui-chart-heading flex-wrap"><h3>Completion history</h3><select aria-label="Timeline range" value={mode} onChange={e=>{setMode(e.target.value as "year"|"rolling");setPick(-1)}}><option value="year">Year comparison</option><option value="rolling">Last 12 months</option></select>{mode==="year" && year && <select aria-label="Comparison year" value={year} onChange={e=>{setSelected(e.target.value);setPick(-1)}}>
-        {years.map(y=><option key={y}>{y}</option>)}</select>}</div>
+      <div className="ui-chart-heading flex-wrap"><h3>Completion history</h3>{fixed?<strong>{period}</strong>:<><select aria-label="Timeline range" value={mode} onChange={e=>{setMode(e.target.value as "year"|"rolling");setPick(-1)}}><option value="year">Year comparison</option><option value="rolling">Last 12 months</option></select>{mode==="year" && year && <select aria-label="Comparison year" value={year} onChange={e=>{setSelected(e.target.value);setPick(-1)}}>
+        {years.map(y=><option key={y}>{y}</option>)}</select>}</>}</div>
       {!year?<p>No dated completions yet.</p>:<>
       <p><i/>{mode==="year"?year:"Last 12 months"} · {total(current)} {mode==="year"&&<> &nbsp; <i className="ui-prior"/>{prior} · {total(previous)}</>}</p>
       <div className="ui-bars">
         {labels.map((name,i)=>{
+          const outside=fixed && period.length===7 && i!==Number(period.slice(5))-1;
           const desc=(mode==="year"?name+" "+year:rollingKeys[i].key)+", "+current[i].length+" completed"+(mode==="year"?". "+prior+", "+previous[i].length:"");
-          return <button key={name} type="button" aria-label={desc} title={desc} aria-pressed={pick===i} onClick={()=>setPick(pick===i?-1:i)}>
+          return <button disabled={outside} className={outside?"opacity-40":""} key={name} type="button" aria-label={outside?name+" outside selected month":desc} title={outside?undefined:desc} aria-pressed={pick===i} onClick={()=>setPick(pick===i?-1:i)}>
             <span><b style={{height:100*current[i].length/peak+"%"}}/>{mode==="year"&&<b className="ui-prior" style={{height:100*previous[i].length/peak+"%"}}/>}</span>{name}
           </button>;
         })}

@@ -5457,24 +5457,16 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   /* ================= STATS ================= */
 
   const statsSource = useMemo(() => view === "stats" ? items.map(i => displayProgress(i, catalogTotals)) : [], [view,items,catalogTotals]);
-  const statsMonthOptions = useMemo(() => {
-    const months = new Set<string>();
-    for (const i of statsSource) {
-      const key = statsDate(i).slice(0, 7);
-      if (key) months.add(key);
-    }
-
-    const sorted = Array.from(months).sort((a, b) => (a < b ? 1 : -1));
-    return [
-      { value: "all", label: "All time" },
-      ...sorted.map((m) => ({ value: m, label: m })),
-    ];
+  const statsPeriods = useMemo(() => {
+    const months = [...new Set(statsSource.map(i => statsDate(i).slice(0,7))
+      .filter(m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m)))].sort().reverse();
+    return {months, years: [...new Set(months.map(m => m.slice(0,4)))]};
   }, [statsSource]);
-
-  const statsItems = useMemo(() => {
-    return statsSource.filter((i) => !excludeTypes.has(i.type) &&
-      (statsMonth === "all" || statsDate(i).slice(0, 7) === statsMonth));
-  }, [statsSource, statsMonth, excludeTypes]);
+  const period = statsPeriods.months.includes(statsMonth) || statsPeriods.years.includes(statsMonth)
+    ? statsMonth : "all";
+  const selectedYear = period.slice(0,4);
+  const statsItems = useMemo(() => statsSource.filter(i => !excludeTypes.has(i.type) &&
+    (period === "all" || statsDate(i).startsWith(period))), [statsSource, period, excludeTypes]);
 
   const statusCounts = useMemo(() => {
     const base: Record<Status, number> = {
@@ -5514,12 +5506,14 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   }, [statsItems]);
 
   const totalCompleted=statusCounts.completed;
+  const ratedCount=avgByType.reduce((n,r)=>n+r.count,0);
+  const meanRating=ratedCount ? avgByType.reduce((n,r)=>n+r.avg*r.count,0)/ratedCount : null;
   const timing=useRuntimeStats(statsSource);
   const completedPoints=useMemo(()=>statsSource.filter(i=>i.status==="completed"&&!excludeTypes.has(i.type)).map(i=>{
     const info=timing.report.get(i.id);
     return {title:i.title,date:statsDate(i),type:TYPE_LABEL[i.type],rating:i.rating,tags:uniqTags(i.tags||[]),minutes:info?.minutes||0,missing:info?.missing,estimated:info?.estimated,favorite:i.favorite};
   }),[statsSource,excludeTypes,timing.report]);
-  const periodPoints=useMemo(()=>statsMonth==="all"?completedPoints:completedPoints.filter(i=>i.date.startsWith(statsMonth)),[completedPoints,statsMonth]);
+  const periodPoints=useMemo(()=>period==="all"?completedPoints:completedPoints.filter(i=>i.date.startsWith(period)),[completedPoints,period]);
   const totalRuntimeMinutesCompleted = periodPoints.reduce((sum,i)=>sum+i.minutes,0);
   const rewatchTotals=useMemo(()=>{
     const repeated=new Set<string>();
@@ -6229,13 +6223,13 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                 </div>
 
-                {statsSection!=="Annual recap"&&statsSection!=="Highlights"&&<div className="w-full sm:w-[220px]">
-                  <Select
-                    label="Month"
-                    value={statsMonth}
-                    onChange={setStatsMonth}
-                    options={statsMonthOptions}
-                  />
+                {statsSection!=="Annual recap"&&statsSection!=="Highlights"&&<div className="grid grid-cols-2 gap-3 w-full sm:w-80">
+                  <Select label="Year" value={selectedYear} onChange={setStatsMonth}
+                    options={[{value:"all",label:"All years"},...statsPeriods.years.map(value=>({value,label:value}))]} />
+                  <Select label="Month" value={period} onChange={setStatsMonth}
+                    options={[{value:selectedYear,label:"All months"},...statsPeriods.months
+                      .filter(m=>selectedYear==="all" || m.startsWith(selectedYear))
+                      .map(value=>({value,label:value}))]} />
                 </div>}
               </div>
 <div className="ui-options flex flex-wrap">{["Overview","Annual recap","Highlights","Breakdown"].map(n=><button type="button" key={n} aria-pressed={statsSection===n} onClick={()=>setStatsSection(n)}>{n}</button>)}</div>
@@ -6269,7 +6263,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     </div>
                   </details>
 
-{statsSection==="Overview"&&(              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+{statsSection==="Overview"&&(              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <StatCard
                   title="Total entries"
                   value={statsItems.length.toString()}
@@ -6278,13 +6272,15 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 <StatCard
                   title="Completed"
                   value={totalCompleted.toString()}
-                  sub="In selected period"
+                  sub={period==="all"?"All time":period}
                 />
                 <StatCard
                   title="Logged time"
                   value={minutesLabel(totalRuntimeMinutesCompleted)}
                   sub={`${Math.round(totalRuntimeMinutesCompleted)} min · completed entries`}
                 />
+                <StatCard title="Average rating" value={meanRating===null?"—":meanRating.toFixed(2)+" / 10"}
+                  sub={ratedCount+" rated completions"} />
                 <StatCard
                   title="Repeat logs"
                   value={`${rewatchTotals.rewatches}`}
@@ -6293,13 +6289,13 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 <StatCard
                   title="Friends"
                   value={friendsList.length.toString()}
-                  sub={`Following ${friendsList.length} • Pending ${outgoingRequests.length}`}
+                  sub={`All time · ${outgoingRequests.length} pending`}
                 />
               </div>) }
 {(statsSection==="Overview"||statsSection==="Annual recap")&&<>
   {timing.busy&&<div role="status" className="text-sm text-emerald-300">Checking episode lengths… Totals are provisional.</div>}
   {!timing.busy&&timing.failed>0&&<button onClick={timing.retry} className="text-sm rounded-xl p-3 border border-white/15">{timing.failed} runtime lookups failed. Retry</button>}
-  <LibraryCharts annual={statsSection==="Annual recap"} period={statsMonth} points={completedPoints} filtered={periodPoints}/>
+  <LibraryCharts annual={statsSection==="Annual recap"} key={statsSection+period} period={statsSection==="Annual recap"?"all":period} points={completedPoints} filtered={periodPoints}/>
 </>}
 {statsSection==="Highlights"&&              <div>
                 <Panel

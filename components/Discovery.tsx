@@ -1,4 +1,5 @@
 "use client";
+import { catalogJSON } from "@/lib/discoverCache";
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import type { MediaItem } from "./StackApp";
@@ -138,7 +139,7 @@ export default function Discovery({
         const found = await Promise.all(
           formats.map(async (type) => {
             try {
-              const res = await fetch(
+              const json = await catalogJSON(data.session?.user?.id || "",
                 "/api/stack-catalog/discover/" +
                   type +
                   "?page=" +
@@ -155,8 +156,6 @@ export default function Discovery({
                   ]),
                 },
               );
-              if (!res.ok) return [];
-              const json = await res.json();
               return (json.results as Movie[]).map((m): Result => ({
                 type,
                 id: m.id,
@@ -218,14 +217,15 @@ export default function Discovery({
       loading(false);
       return;
     }
-    function take(list: MediaItem[], focus?: MediaItem) {
+    function take(list: MediaItem[], focus?: MediaItem, ranked?: Result[]) {
+      if (!pool.current.length) return false;
       const chosen = pool.current.filter(
         (r) =>
           (kind === "all" || r.type === kind) &&
           !usedExtra.current.has(titleKey(r)),
       );
       const seen = new Set(history.current);
-      const batch = nextEight(rank(chosen, list, focus), seen, kind === "all");
+      const batch = nextEight(ranked ?? rank(chosen, list, focus), seen, kind === "all");
       if (batch.length === 8) {
         history.current = seen;
         cache.current.set(String(page), batch);
@@ -266,15 +266,14 @@ export default function Discovery({
       }
       const { data } = await supabase.auth.getSession();
       async function get(url: string, init: RequestInit = {}) {
-        const res = await fetch(url, {
+        return catalogJSON(data.session?.user?.id || "", url, {
           ...init,
           signal: AbortSignal.any([
             signal,
             AbortSignal.timeout(picks ? 5500 : 12000),
           ]),
         });
-        if (!res.ok) throw Error();
-        return res.json();
+
       }
       const tmdb = (path: string) =>
         get("/api/stack-catalog/" + path, {
@@ -436,7 +435,23 @@ export default function Discovery({
         }));
       }
       const selected = picks || kind === "all" ? kinds : [kind];
-      const dataSets = await Promise.allSettled(selected.map(source));
+      const early = new Map<string,Result>();
+      const dataSets = await Promise.allSettled(selected.map(async type => {
+        const cards = await source(type);
+        if (!signal.aborted && !picks && selected.length > 1) {
+          for (const r of cards) {
+            if (releases && (!r.date || r.date < gte || r.date > lte)) continue;
+            early.set(key(r),r);
+          }
+          if (early.size) {
+            const visible = [...early.values()];
+            if (releases) visible.sort((a,b)=>a.date!.localeCompare(b.date!));
+            show(visible);
+            message("Loading remaining catalogs…");
+          }
+        }
+        return cards;
+      }));
       if (signal.aborted) return;
       const failed = selected.filter(
         (_, n) => dataSets[n].status === "rejected",
@@ -470,20 +485,22 @@ export default function Discovery({
         }
         catalogPage.current = Math.min(500, requestPage + 1);
         pool.current = [...combined.values()];
-        setAvailable(rank(pool.current, list));
-        if (take(list, focus)) return;
+        const ranked = rank(pool.current, list);
+        setAvailable(ranked);
+        const reuse = !focus && kind === "all" && !usedExtra.current.size ? ranked : undefined;
+        if (take(list, focus, reuse)) return;
         const candidates = pool.current.filter(
           (r) =>
             (kind === "all" || r.type === kind) &&
             !usedExtra.current.has(titleKey(r)),
         );
         result = nextEight(
-          rank(candidates, list, focus),
+          reuse ?? rank(candidates, list, focus),
           history.current,
           kind === "all",
         );
       }
-      if (result.length) cache.current.set(String(page), result);
+      if (result.length && (!failed.length || picks)) cache.current.set(String(page), result);
       show(result);
       message(
         [
@@ -508,7 +525,7 @@ export default function Discovery({
             loading(false);
           }
         }),
-      picks ? 0 : 250,
+      from || to ? 200 : 0,
     );
     return () => {
       clearTimeout(timer);
@@ -527,6 +544,8 @@ export default function Discovery({
     picks,
     releases,
   ]);
+  const similarOptions = React.useMemo(() => picks ? items.map(i =>
+    <option key={i.id} value={i.id}>{i.title} · {labels[i.type]}</option>) : null, [picks,items]);
   const grid = (cards: Result[]) => (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
       {cards.map((r) => {
@@ -619,11 +638,7 @@ export default function Discovery({
               onChange={(e) => choose(e.target.value)}
             >
               <option value="">My entire library</option>
-              {items.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.title} · {labels[i.type]}
-                </option>
-              ))}
+              {similarOptions}
             </select>
           </label>
         ) : (
