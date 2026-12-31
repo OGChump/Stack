@@ -1189,6 +1189,19 @@ function getMovieProgressDefaults(item: MediaItem) {
   return { cur: finalCur, total: finalTotal };
 }
 
+function completeProgress(item: MediaItem): MediaItem {
+  if (item.status !== "completed" || item.type === "game") return item;
+  if (item.type === "movie") {
+    return { ...item, progressCur: 1, progressTotal: 1,
+      progressCurOverride: undefined, progressTotalOverride: undefined };
+  }
+  const total = item.progressTotalOverride ?? item.progressTotal;
+  if (typeof total !== "number" || !Number.isFinite(total) || total <= 0) return item;
+  const current = Math.max(total, item.progressCurOverride ?? item.progressCur ?? 0);
+  return { ...item, progressCur: current,
+    progressCurOverride: item.progressCurOverride == null ? undefined : current };
+}
+
 /* ================= TMDB ================= */
 
 /* ================= ANILIST GRAPHQL (for progress totals) ================= */
@@ -4105,8 +4118,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       const updated={...planned,...Object.fromEntries(Object.entries(item).filter(([,v])=>v!==undefined)),
         id:planned.id,createdAt:planned.createdAt,isPrivate:planned.isPrivate||item.isPrivate,favorite:planned.favorite,
         tags:uniqTags([...(planned.tags||[]),...tags]),notes:[planned.notes,item.notes].filter(Boolean).join("\n\n")};
-      setItems(prev=>prev.map(i=>i.id===planned.id?updated:i));
-    }else setItems((p) => [item, ...p]);
+      setItems(prev=>prev.map(i=>i.id===planned.id?completeProgress(updated):i));
+    }else setItems((p) => [completeProgress(item), ...p]);
     notify((prior&&status==="completed"?terms(item.type).again+" logged":planned?"Updated planned entry":"Added to Stack")+" · "+item.title);
 
     setAutofillStatus("");
@@ -4218,13 +4231,15 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           merged.dateFinished = todayYMD();
         }
 
+        const progressChanged = ["progressCur", "progressTotal", "progressCurOverride", "progressTotalOverride"]
+          .some(key => Object.prototype.hasOwnProperty.call(patch, key));
         const { cur, total } = getEffectiveProgress(merged);
         const totalNum =
           typeof total === "number" && Number.isFinite(total) ? total : undefined;
         const curNum = typeof cur === "number" && Number.isFinite(cur) ? cur : undefined;
 
         if (
-          !statusExplicit && (!merged.releaseDate||merged.releaseDate<=todayYMD()) &&
+          progressChanged && !statusExplicit && (!merged.releaseDate||merged.releaseDate<=todayYMD()) &&
           merged.status !== "completed" &&
           typeof totalNum === "number" &&
           totalNum > 0 &&
@@ -4235,26 +4250,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           if (!isKnownFinishDate(merged.dateFinished)) merged.dateFinished = todayYMD();
         }
 
-        if (merged.status === "completed") {
-          if (merged.type === "movie") {
-            merged.progressTotal = 1;
-            merged.progressCur = 1;
-          } else if (
-            merged.type === "tv" ||
-            merged.type === "anime" ||
-            merged.type === "manga"
-          ) {
-            if (typeof totalNum === "number" && totalNum > 0) {
-              const currentCur =
-                typeof merged.progressCurOverride === "number"
-                  ? merged.progressCurOverride
-                  : merged.progressCur;
-
-              if (typeof currentCur !== "number" || currentCur < totalNum) {
-                merged.progressCur = totalNum;
-              }
-            }
-          }
+        if (merged.status === "completed" && (!hadCompleted || statusExplicit || progressChanged)) {
+          return completeProgress(merged);
         }
 
         return merged;
@@ -9676,7 +9673,6 @@ export function MALRow({
                       const n = Math.max(0, Number(v) || 0);
                       onUpdate({
                         progressTotalOverride: n,
-                        progressCurOverride: undefined,
                       });
                     }}
                     className="w-full text-center rounded-lg bg-neutral-950 border border-neutral-800 px-2 py-1 text-xs outline-none focus:border-neutral-500"
@@ -10048,7 +10044,6 @@ export function MALRow({
                       const n = Math.max(0, Number(v) || 0);
                       onUpdate({
                         progressTotalOverride: n,
-                        progressCurOverride: undefined,
                       });
                     }}
                     className="w-[min(6rem,100%)] text-center rounded-lg bg-neutral-950 border border-neutral-800 px-2 py-1 text-xs outline-none focus:border-neutral-500"
@@ -10745,7 +10740,10 @@ function MediaItemDetailModal({
                         <input
                           type="number"
                           min={0}
-                          value={draftProgressCur}
+                          value={draftStatus === "completed" && Number(draftProgressTotal) > 0
+                            ? String(Math.max(Number(draftProgressCur) || 0, Number(draftProgressTotal)))
+                            : draftProgressCur}
+                          disabled={draftStatus === "completed" && Number(draftProgressTotal) > 0}
                           onChange={(e) => setDraftProgressCur(e.target.value)}
                           className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2.5 text-sm outline-none focus:border-neutral-500"
                           placeholder="Current"
