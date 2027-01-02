@@ -38,6 +38,7 @@ export function SetStackPassword({ userId, email, onDone }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [verify,setVerify]=useState(false);
   const [saved, setSaved] = useState(false);
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -53,9 +54,18 @@ export function SetStackPassword({ userId, email, onDone }: {
       const { data: { user }, error: check } = await supabase.auth.getUser();
       if (check || !user || user.id !== userId || user.email !== email || !user.email_confirmed_at)
         return setError("Sign in again and confirm your account email before setting a password.");
-      const { error } = await supabase.auth.updateUser({ password });
+      const nonce=String(fields.get("nonce")||"").trim();
+      const { error } = await supabase.auth.updateUser(verify?{password,nonce}:{password});
+      if(error?.code==="reauthentication_needed"||error?.code==="reauth_nonce_missing"){
+        const challenge=await supabase.auth.reauthenticate();
+        if(challenge.error)return setError("Sign in again to confirm your identity.");
+        setVerify(true);
+        return;
+      }
+      if(error?.code==="reauthentication_not_valid")return setError("Invalid or expired code. Sign in again to retry.");
       if (error) return setError(messageFor(error.code) || "Sign in again before changing your password.");
       form.reset();
+      setVerify(false);
       setSaved(true);
       onDone?.();
     } catch {
@@ -66,6 +76,7 @@ export function SetStackPassword({ userId, email, onDone }: {
     <p className="text-sm break-all">Sign in with <strong>{email}</strong> and a Stack password. Your linked sign-in methods and library stay on this account.</p>
     <input type="email" name="username" autoComplete="username" value={email} hidden readOnly />
     <PasswordFields creating />
+    {verify&&<label className="block text-sm">Enter the security code sent to your email<input required name="nonce" autoComplete="one-time-code" inputMode="numeric" className={input}/></label>}
     {error && <p className="text-rose-300 text-sm" role="alert">{error}</p>}
     {saved && <p className="text-emerald-300 text-sm" role="status">Password saved. Email sign-in is ready.</p>}
     <button type="submit" className={primary} disabled={busy || !email}>{busy ? "Saving…" : "Save Stack password"}</button>
@@ -147,7 +158,7 @@ export function EmailLogin() {
       </> : <button className={secondary} disabled={busy} onClick={()=>switchTo("login")}>Back to sign in</button>}
     </div>
     <div className="border-t border-white/10 pt-4 space-y-3">
-      <p className="text-sm text-neutral-300">Already use GitHub? Continue below, then open Settings → Profile → Email sign-in to set a password for your existing library.</p>
+      <p className="text-sm text-neutral-300">Already use GitHub? Continue below, then open Settings → Account to set a password for your existing library.</p>
       <button type="button" disabled={busy} onClick={github} className="min-h-12 w-full px-4 py-2 rounded-xl bg-white/10 border border-white/15 hover:bg-white/15">Continue with GitHub</button>
     </div>
   </>;

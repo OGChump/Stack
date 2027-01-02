@@ -3,6 +3,7 @@
 "use client";
 import Image from "next/image";
 import { SetStackPassword } from "./EmailAccess";
+import {Avatar,AccountMenu,AccountIdentity,PortraitEditor,safeAvatar,accentColor} from "./ProfileTools";
 import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 
@@ -65,7 +66,6 @@ export const STATUSES = [
 ] as const;
 
 type Status = (typeof STATUSES)[number]["id"];
-type FriendLibraryStatusFilter = "all" | Status;
 
 export type MediaItem = {
   releaseDate?: string;
@@ -233,6 +233,7 @@ type StackSettings = {
   usernameTag?: string;
   profileBio?: string;
   featuredFavoriteId?: string;
+  avatar?:string;accent?:string;
   soundEffects?: boolean;
   soundVolume?: number;
   ratingFormat?: RatingFormat;
@@ -921,6 +922,7 @@ function normalizeSettings(raw: unknown): StackSettings {
     usernameTag: typeof obj.usernameTag === "string" ? obj.usernameTag : "",
     profileBio: typeof obj.profileBio === "string" ? obj.profileBio : "",
     featuredFavoriteId: typeof obj.featuredFavoriteId==="string" ? obj.featuredFavoriteId : undefined,
+  avatar:safeAvatar(obj.avatar),accent:typeof obj.accent==="string"?obj.accent:undefined,
     soundEffects: typeof obj.soundEffects === "boolean" ? obj.soundEffects : DEFAULT_SETTINGS.soundEffects,
     soundVolume:
       typeof obj.soundVolume === "number" && Number.isFinite(obj.soundVolume)
@@ -996,32 +998,21 @@ function ratingFormatLabel(format: RatingFormat = "ten") {
 }
 
 function sortMediaItems<T extends MediaItem>(list: T[], sortMode: SortMode): T[] {
-  const out = list.slice();
-
-  out.sort((a, b) => {
-    if (sortMode === "title") return a.title.localeCompare(b.title);
-    if (sortMode === "rating_high") return (b.rating ?? -1) - (a.rating ?? -1);
-    if (sortMode === "rating_low") return (a.rating ?? 999) - (b.rating ?? 999);
-
-    const createdRawA = timelineDateForItem(a);
-    const createdRawB = timelineDateForItem(b);
-    const createdParsedA = createdRawA ? new Date(createdRawA).getTime() : 0;
-    const createdParsedB = createdRawB ? new Date(createdRawB).getTime() : 0;
-    const createdA = Number.isFinite(createdParsedA) ? createdParsedA : 0;
-    const createdB = Number.isFinite(createdParsedB) ? createdParsedB : 0;
-    const updatedA = new Date((a.updatedAt ?? a.createdAt) as string).getTime();
-    const updatedB = new Date((b.updatedAt ?? b.createdAt) as string).getTime();
-
-    if (sortMode === "updated") return updatedB - updatedA;
-    if (sortMode === "favorites") {
-      const favDiff = Number(!!b.favorite) - Number(!!a.favorite);
-      return favDiff || updatedB - updatedA;
-    }
-
-    return sortMode === "oldest" ? createdA - createdB : createdB - createdA;
+  if(sortMode==="title")return list.slice().sort((a,b)=>a.title.localeCompare(b.title));
+  const high=sortMode==="rating_high",low=sortMode==="rating_low";
+  const timed=sortMode==="updated"||sortMode==="favorites";
+  const keyed=list.map(item=>{
+    const raw=timed?(item.updatedAt??item.createdAt):high||low?null:timelineDateForItem(item);
+    const key=high||low?(item.rating??(low?999:-1)):(raw?Date.parse(raw)||0:0);
+    return {item,key};
   });
-
-  return out;
+  return keyed.sort((a,b)=>{
+    if(sortMode==="favorites"){
+      const diff=Number(!!b.item.favorite)-Number(!!a.item.favorite);
+      if(diff)return diff;
+    }
+    return low||sortMode==="oldest"?a.key-b.key:b.key-a.key;
+  }).map(row=>row.item);
 }
 
 type ProfilePrivacyOptions = {
@@ -1087,19 +1078,7 @@ function safeDateLabel(value?: string) {
   return parsed.toLocaleDateString();
 }
 
-function friendInitials(name: string) {
-  const clean = String(name || "").trim();
-  if (!clean) return "?";
 
-  const parts = clean
-    .split(/\s+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-
-  return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
-}
 
 function playStackSoundEffect(kind: "hover" | "click" = "click", volume = 1) {
   if (typeof window === "undefined") return;
@@ -1858,6 +1837,18 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const view = routes[pathname ?? ""] ?? initialView;
   const [syncFailed, setSyncFailed] = useState(false);
   const [editingProfile,setEditingProfile]=useState(false);
+  const [directory,openDirectory]=useState(false);
+  const [githubLogin,setGithubLogin]=useState(false);
+  function profileAction(where:string){
+    const account=where==="Settings"||where==="Account";
+    setSettingsTab(where==="Account"?"profile":"menu");
+    openDirectory(where==="Friends");
+    setSelectedFriendProfileId(null);
+    setEditingProfile(where==="Edit profile");
+    const target=account?"/settings":"/friends";
+    if(location.pathname!==target)window.history.pushState(null,"",target);
+    window.scrollTo(0,0);
+  }
   useEffect(() => { setMobileFiltersOpen(false); }, [view]);
   const [visited,visit]=useState<string[]>([]);
   const [section,setSection]=useState("For you"),[statsSection,setStatsSection]=useState("Overview");
@@ -1866,7 +1857,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [statsMonth, setStatsMonth] = useState<string>("all");
   const [items, setItems] = useState<MediaItem[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
-  useEffect(()=>{visit([]);positions.current.clear();setUpdateReady(false)},[userId]);
+  useEffect(()=>{visit([]);positions.current.clear();posterDepth.current.clear();setUpdateReady(false)},[userId]);
   const [authEmail, setAuthEmail] = useState<string>("");
   const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const [hasSessionDisplayCache, setHasSessionDisplayCache] = useState(false);
@@ -2669,9 +2660,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   const [friendsTab, setFriendsTab] = useState<"friends" | "requests">("friends");
   const [friendsQuery, setFriendsQuery] = useState("");
-  const [friendLibraryFriendId, setFriendLibraryFriendId] = useState<string>("all");
-  const [friendLibraryStatus, setFriendLibraryStatus] = useState<FriendLibraryStatusFilter>("all");
-  const [friendLibrarySortMode, setFriendLibrarySortMode] = useState<SortMode>("updated");
   const [selectedFriendIds, setSelectedFriendIds] = useState<string[]>([]);
   const [collapsedStatuses, setCollapsedStatuses] = useState<Set<Status>>(new Set());
 
@@ -2715,7 +2703,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         ? (row.data.items as MediaItem[]).filter((item) => item && !item.isPrivate)
         : [];
 
-      const latest = sortMediaItems(visibleItems, "updated")[0];
+      const latest=visibleItems.reduce<MediaItem|undefined>((last,item)=>
+        !last||Date.parse(item.updatedAt??item.createdAt)>Date.parse(last.updatedAt??last.createdAt)?item:last,undefined);
 
       map.set(row.user_id, {
         visible: visibleItems.length,
@@ -3138,7 +3127,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       }
 
       if (activeAuthUserRef.current !== me) return;
-      setFriendsList((data ?? []) as FriendRow[]);
+      setFriendsList(prev=>JSON.stringify(prev)===JSON.stringify(data??[])?prev:(data ?? []) as FriendRow[]);
     },
     [userId]
   );
@@ -3163,7 +3152,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       }
 
       if (activeAuthUserRef.current !== me) return;
-      setIncomingRequests((data ?? []) as IncomingRequestRow[]);
+      setIncomingRequests(prev=>JSON.stringify(prev)===JSON.stringify(data??[])?prev:(data ?? []) as IncomingRequestRow[]);
     },
     [userId]
   );
@@ -3188,7 +3177,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       }
 
       if (activeAuthUserRef.current !== me) return;
-      setOutgoingRequests((data ?? []) as OutgoingRequestRow[]);
+      setOutgoingRequests(prev=>JSON.stringify(prev)===JSON.stringify(data??[])?prev:(data ?? []) as OutgoingRequestRow[]);
     },
     [userId]
   );
@@ -3302,7 +3291,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     setSelectedFriendProfileId((prev) => (prev === friendId ? null : prev));
     setSelectedFriendIds((prev) => prev.filter((id) => id !== friendId));
     setFriendActivityRows((prev) => prev.filter((row) => row.user_id !== friendId));
-    setFriendLibraryFriendId((prev) => (prev === friendId ? "all" : prev));
     setFriendStatus(`Removed ${friendName} from your friends list.`);
 
     await loadFriends(userId);
@@ -3822,6 +3810,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   const resetAccountState = useCallback(() => {
     loadGenerationRef.current += 1;
+    socialRevision.current="";openDirectory(false);setEditingProfile(false);
     loadedUserIdRef.current = null;
     confirmedUserIdRef.current = null;
     lastPersistedFingerprintRef.current = "";
@@ -3992,6 +3981,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     let receivedSession = false;
     supabase.auth.getUser().then(({ data }) => {
       if (!mounted || receivedSession) return;
+      setGithubLogin(data.user?.app_metadata?.provider==="github");
       handleAuthenticatedUser(data.user ? { id: data.user.id, email: data.user.email } : null);
     });
 
@@ -3999,6 +3989,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       if (!mounted) return;
       receivedSession = true;
       const user = session?.user ?? null;
+      setGithubLogin(user?.app_metadata?.provider==="github");
       handleAuthenticatedUser(user ? { id: user.id, email: user.email } : null);
     });
 
@@ -5014,6 +5005,15 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   }, [view, settingsTab, isAdminUser, adminOverview, loadAdminOverview]);
 
   const activityRequest = useRef<AbortController | null>(null);
+  const socialRevision=useRef("");
+  const feedAnchor=useRef<{id:string;top:number}|null>(null);
+  React.useLayoutEffect(()=>{
+    const prev=feedAnchor.current;
+    feedAnchor.current=null;
+    if(view!=="feed"||!prev)return;
+    const node=Array.from(document.querySelectorAll<HTMLElement>("[data-event]")).find(e=>e.dataset.event===prev.id);
+    if(node)window.scrollBy(0,node.getBoundingClientRect().top-prev.top);
+  },[friendActivityRows,view]);
   const loadFriendActivity = useCallback(async () => {
     activityRequest.current?.abort();
     const controller = new AbortController();
@@ -5021,15 +5021,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     const requestingUserId = activeAuthUserRef.current;
     if (!requestingUserId || loadedUserIdRef.current !== requestingUserId) return;
 
-    if (!friendsList.length) {
-      setFriendActivityRows([]);
-      setFriendActivityStatus("No friends yet.");
-      return;
-    }
-
     try {
-      setFriendActivityStatus("Loading friend activity…");
-      const { data, error } = await supabase.rpc("stack_visible_friends_v1")
+      if(!socialRevision.current)setFriendActivityStatus("Loading friend activity…");
+      const { data, error } = await supabase.rpc("stack_social_delta_v1",{known:socialRevision.current})
         .abortSignal(AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
       if (controller.signal.aborted || activeAuthUserRef.current !== requestingUserId) return;
 
@@ -5040,12 +5034,19 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       }
 
       if (activeAuthUserRef.current !== requestingUserId) return;
-      setFriendActivityRows((data ?? []) as Array<{ user_id: string; data: any }>);
-      setFriendActivityStatus(data?.length ? "Loaded." : "No friend activity found yet.");
+      if(!data){setFriendActivityStatus("");return}
+      if(!Array.isArray(data.rows))throw Error("Invalid feed");
+      if(window.scrollY>200){
+        const visible=Array.from(document.querySelectorAll<HTMLElement>("[data-event]")).find(e=>e.getBoundingClientRect().bottom>0);
+        if(visible)feedAnchor.current={id:visible.dataset.event!,top:visible.getBoundingClientRect().top};
+      }
+      socialRevision.current=data.revision;
+      setFriendActivityRows(data.rows);
+      setFriendActivityStatus(data.rows.length?"":"No friend activity found yet.");
     } catch {
       if (!controller.signal.aborted && activeAuthUserRef.current === requestingUserId) setFriendActivityStatus("Friend activity is unavailable right now.");
     }
-  }, [friendsList]);
+  }, []);
 
   const refreshFriendsPage = useCallback(async () => {
     if (!userId || friendsRefreshing) return;
@@ -5057,6 +5058,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         loadIncomingFriendRequests(userId),
         loadOutgoingFriendRequests(userId),
         loadFriends(userId),
+        loadFriendActivity(),
       ]);
 
       setFriendStatus("Friends are up to date.");
@@ -5072,23 +5074,31 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     loadIncomingFriendRequests,
     loadOutgoingFriendRequests,
     loadFriends,
+    loadFriendActivity,
   ]);
 
-  const activityVisible = view === "feed" || view === "friends";
-  useEffect(() => {
-    if (!activityVisible) return;
-    void loadFriendActivity();
-    const refresh=()=>{if(!document.hidden && userId && navigator.onLine)void Promise.all([loadFriends(userId),loadIncomingFriendRequests(userId),loadOutgoingFriendRequests(userId)]).catch(()=>setFriendActivityStatus("Refresh failed. Retry."))};
+  const socialIds=friendsList.map(f=>f.friend_id).sort().join(",");
+  const activityVisible=view==="feed"||(view==="friends"&&(directory||!!selectedFriendProfileId));
+  useEffect(()=>{
+    if(!activityVisible||!userId||loadedUserId!==userId||!cloudLoaded)return;
+    const refresh=()=>{
+      if(document.hidden||!navigator.onLine)return;
+      void loadFriendActivity();
+      if(view==="friends")void Promise.all([loadFriends(userId),loadIncomingFriendRequests(userId),loadOutgoingFriendRequests(userId)]).catch(()=>setFriendActivityStatus("Refresh failed. Retrying automatically."));
+    };
+    refresh();
     const timer=setInterval(refresh,60000);
     document.addEventListener("visibilitychange",refresh);
-    return () => {clearInterval(timer);document.removeEventListener("visibilitychange",refresh);activityRequest.current?.abort()};
-  }, [activityVisible, loadFriendActivity,userId,loadFriends,loadIncomingFriendRequests,loadOutgoingFriendRequests]);
+    window.addEventListener("online",refresh);
+    return ()=>{clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("online",refresh);activityRequest.current?.abort()};
+  },[activityVisible,socialIds,view,cloudLoaded,loadedUserId,loadFriendActivity,userId,loadFriends,loadIncomingFriendRequests,loadOutgoingFriendRequests]);
 
   const activityFeed = useMemo(() => {
+    if(view!=="feed")return [];
     const selfName = settings.displayName?.trim() || settings.usernameTag?.trim() || "You";
     const entries: ActivityEntry[] = [];
 
-    for (const i of items) {
+    if(feedScope!=="Friends")for (const i of items) {
       const date = i.updatedAt ?? i.createdAt;
       entries.push({
         id: `self:${i.id}`,
@@ -5102,8 +5112,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       });
     }
 
-    for (const row of friendActivityRows) {
-      const actorName = friendsNameById.get(row.user_id) ?? row.user_id;
+    if(feedScope!=="Me")for (const row of friendActivityRows) {
+      const actorName = friendsNameById.get(row.user_id) ?? row.data?.settings?.displayName ?? "Friend";
       const friendItems = Array.isArray(row?.data?.items)
         ? (row.data.items as MediaItem[])
         : [];
@@ -5124,11 +5134,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     }
 
     return entries
-      .filter(e => feedScope === "Everyone" || (feedScope === "Friends" ? e.id.startsWith("friend:") : e.id.startsWith("self:")))
+
       .filter((e) => e.date)
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       .slice(0, 50);
   }, [
+    view,
     feedScope,
     items,
     userId,
@@ -5139,40 +5150,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   ]);
 
 
-
-  const friendLibraryItems = useMemo(() => {
-    const rows: Array<MediaItem & { __ownerId: string; __ownerName: string }> = [];
-
-    for (const row of friendActivityRows) {
-      if (friendLibraryFriendId !== "all" && row.user_id !== friendLibraryFriendId)
-        continue;
-
-      const ownerName = friendsNameById.get(row.user_id) ?? row.user_id;
-      const friendItems = Array.isArray(row?.data?.items)
-        ? (row.data.items as MediaItem[])
-        : [];
-
-      for (const item of friendItems) {
-        if (!item || item.isPrivate) continue;
-        if (friendLibraryStatus !== "all" && item.status !== friendLibraryStatus)
-          continue;
-
-        rows.push({
-          ...item,
-          __ownerId: row.user_id,
-          __ownerName: ownerName,
-        });
-      }
-    }
-
-    return sortMediaItems(rows, friendLibrarySortMode);
-  }, [
-    friendActivityRows,
-    friendLibraryFriendId,
-    friendLibraryStatus,
-    friendLibrarySortMode,
-    friendsNameById,
-  ]);
 
   const selectedFriendProfile = useMemo(() => {
     if (!selectedFriendProfileId) return null;
@@ -5797,13 +5774,13 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const cornerStyle = settings.cornerStyle ?? DEFAULT_SETTINGS.cornerStyle;
   const backgroundImageUrl = String(settings.backgroundImageUrl ?? "").trim();
   const bannerImageUrl = String(settings.bannerImageUrl ?? "").trim();
-  const listDisplayPrefs: ListDisplayPreferences = {
+  const listDisplayPrefs=useMemo<ListDisplayPreferences>(()=>({
     showRating: settings.showListRating !== false,
     showType: settings.showListType !== false,
     showProgress: settings.showListProgress !== false,
     showNotes: settings.showListNotes !== false,
     showTags: settings.showListTags !== false,
-  };
+  }),[settings.showListRating,settings.showListType,settings.showListProgress,settings.showListNotes,settings.showListTags]);
 
   const accountDataReady =
     !userId || (cloudLoaded && loadedUserId === userId);
@@ -5832,6 +5809,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     return pin?[pin,...profileFavorites.filter(i=>i!==pin).slice(0,5)]:profileFavorites.slice(0,6);
   },[profileFavorites,settings.featuredFavoriteId]);
   function visitFriend(id:string,tab:"profile"|"library"){
+    openDirectory(true);
     setSelectedFriendProfileId(id);
     setFriendProfileView("all");
     setFriendProfileQuery("");
@@ -5839,6 +5817,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     window.history.pushState(null,"","/friends");
     window.scrollTo(0,0);
   }
+  const posterDepth=useRef(new Map<string,number>());
   const positions=useRef(new Map<string,number>());
   const [updateReady,setUpdateReady]=useState(false);
   const touchedDraft=useRef(false);
@@ -5881,7 +5860,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         link.search || link.hash || link.target || link.hasAttribute("download")) return;
     positions.current.set(location.pathname,window.scrollY);
     if(link.pathname==="/settings")setSettingsTab("menu");
-    if(link.pathname==="/friends"&&view!=="friends")setSelectedFriendProfileId(null);
+    if(link.pathname==="/friends"){openDirectory(!!link.closest(".profile-links"));setSelectedFriendProfileId(null);setEditingProfile(false)}
     if (link.pathname !== location.pathname) window.history.pushState(null, "", link.pathname);
     event.preventDefault();
     requestAnimationFrame(()=>{if(location.pathname===link.pathname)window.scrollTo(0,positions.current.get(link.pathname)??0)});
@@ -6366,13 +6345,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 <div className="ui-account">
 
                   {userId ? (
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="text-xs px-3 py-2 rounded-xl bg-black/25 border border-white/10 hover:bg-white/10 text-neutral-300"
-                    >
-                      Log out
-                    </button>
+                    <AccountMenu name={settings.displayName||settings.usernameTag||"Profile"} look={settings} logout={handleLogout} go={profileAction}/>
                   ) : null}
                 </div>
               </div>
@@ -6534,6 +6507,18 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                   </div>
 
 
+                  <div className="mt-5 border-t border-white/15 pt-3">
+                    <h3 className="text-sm font-medium">Formats</h3>
+                    <p className="text-xs text-neutral-400 mb-2">Total titles · average of completed ratings</p>
+                    {typeCounts.map(({type,count})=>{
+                      const score=avgByType.find(s=>s.type===type);
+                      return <div key={type} className="flex flex-wrap gap-2 items-center py-2 text-sm border-b border-white/10">
+                        <span>{TYPE_LABEL[type]}</span><strong>{count}</strong>
+                        <span className="ml-auto text-xs tabular-nums">{score?formatRatingValue(score.avg,settings.ratingFormat)+" ("+score.count+" rated)":"Unrated"}</span>
+                      </div>
+                    })}
+                    {!typeCounts.length&&<p className="text-sm">No titles in this period.</p>}
+                  </div>
                 </Panel>
 
                 <Panel title="Genres (completed)" className="lg:col-span-2">
@@ -6550,32 +6535,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     />
                   </div>
                   {genreCounts.length ? (
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-center gap-6">
-                      <PieChartSimple data={genreCounts} />
-                      <div className="space-y-2 text-sm w-full">
-                        {genreCounts.map((g, idx) => (
-                          <div
-                            key={g.label}
-                            className="flex items-center justify-between gap-6"
-                          >
-                            <div className="min-w-0 flex items-center gap-2">
-                              <span
-                                className="h-3 w-3 rounded-full shrink-0 ring-1 ring-white/10"
-                                style={{
-                                  backgroundColor:
-                                    PIE_COLORS[idx % PIE_COLORS.length],
-                                }}
-                                aria-hidden="true"
-                              />
-                              <div className="text-neutral-300 truncate">{g.label}</div>
-                            </div>
-                            <div className="text-neutral-400 tabular-nums">
-                              {g.value}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    <PieChartSimple data={genreCounts}/>
                   ) : (
                     <div className="text-xs text-neutral-400">No genres yet.</div>
                   )}
@@ -6608,69 +6568,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </Panel>
               </div>
 
-              <Panel
-                title="Details"
-                right={<span className="text-xs text-neutral-500"></span>}
-              >
-                <details className="rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
-                  <summary className="cursor-pointer select-none text-xs text-neutral-300">
-                    Type totals
-                    <span className="text-neutral-500"> — click to expand</span>
-                  </summary>
-
-                  <div className="mt-3 space-y-2">
-                    {typeCounts.length ? (
-                      typeCounts.map((x) => (
-                        <div
-                          key={x.type}
-                          className="flex items-center justify-between rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2"
-                        >
-                          <div className="text-sm text-neutral-200">
-                            {TYPE_LABEL[x.type]}
-                          </div>
-                          <div className="text-sm text-neutral-300 tabular-nums">
-                            {x.count}
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="text-xs text-neutral-400">No items yet.</div>
-                    )}
-                  </div>
-                </details>
-
-                <details className="mt-3 rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
-                  <summary className="cursor-pointer select-none text-xs text-neutral-300">
-                    Average rating (completed by type)
-                    <span className="text-neutral-500"> — click to expand</span>
-                  </summary>
-
-                  <div className="mt-3 grid sm:grid-cols-2 gap-2 text-sm text-neutral-300">
-                    {avgByType.length ? (
-                      avgByType.map((x) => (
-                        <div
-                          key={x.type}
-                          className="rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-center"
-                        >
-                          <div className="text-xs text-neutral-400">
-                            {TYPE_LABEL[x.type]}
-                          </div>
-                          <div>
-                            {formatRatingValue(x.avg, settings.ratingFormat)}{" "}
-                            <span className="text-xs text-neutral-500">
-                              ({x.count} rated)
-                            </span>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="text-xs text-neutral-400">
-                        Rate some items to see averages.
-                      </div>
-                    )}
-                  </div>
-                </details>
-              </Panel></div>}
+              </div>}
             </div>
           ) : null}
 
@@ -7150,14 +7048,16 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           {/* FRIENDS PAGE */}
           {view === "friends" ? (
             <div className="ui-friends space-y-3 max-w-6xl mx-auto">
-              {!selectedFriendProfile&&<section className="stack-surface profile-summary rounded-2xl">
+              {!directory&&!selectedFriendProfile&&<section style={{borderTop:"3px solid "+accentColor(settings.accent)}} className="stack-surface profile-summary rounded-2xl">
                 <div className="min-w-0 space-y-2">
+                  <Avatar look={settings} name={settings.displayName||"Stack"} size={64}/>
                 <h2 className="text-xl font-semibold break-words">{settings.displayName?.trim()||settings.usernameTag||"Your profile"}</h2>
                 {settings.profileBio&&<p className="text-sm break-words">{settings.profileBio}</p>}
-                <p className="text-xs text-neutral-300">{items.length} {items.length===1?"title":"titles"} · {items.filter(i=>i.status==="completed").length} completed</p>
-                <div className="ui-options">
+                <p className="text-xs text-neutral-300">{items.length} {items.length===1?"title":"titles"} · {libraryCounts.completed??0} completed</p>
+                <div className="ui-options flex flex-wrap">
                   <button onClick={()=>{clearStackFilters();setFavoriteOnly(true);window.history.pushState(null,"","/");window.scrollTo(0,0)}}>Favorites</button>
                   <button onClick={()=>setEditingProfile(true)}>Edit profile</button>
+                  <button onClick={()=>openDirectory(true)}>Friends · {friendsList.length}</button>
                 </div></div>
                 {!!profilePicks.length&&<div className="flex gap-2 overflow-x-auto py-1" aria-label="Favorite titles">{profilePicks.map(i=>
                   <button key={i.id} className="shrink-0 overflow-hidden w-16 sm:w-20 rounded-lg aspect-[2/3]" onClick={()=>{clearStackFilters();setQuery(i.title);window.history.pushState(null,"","/");window.scrollTo(0,0)}}>
@@ -7165,12 +7065,24 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                   </button>)}</div>}
 
               </section>}
+              {!directory&&!selectedFriendProfile&&<div className="grid md:grid-cols-2 gap-3">
+                {(["in_progress","completed"] as const).map(status=>{
+                  const recent=items.filter(i=>i.status===status).sort((a,b)=>(b.updatedAt||b.createdAt||"").localeCompare(a.updatedAt||a.createdAt||"")).slice(0,4);
+                  return recent.length?<section key={status} className="stack-surface rounded-xl">
+                    <h3 className="text-sm font-semibold mb-2" style={{color:accentColor(settings.accent)}}>{status==="completed"?"Recently updated · Completed":"In progress"}</h3>
+                    {recent.map(i=><button key={i.id} onClick={()=>{clearStackFilters();setQuery(i.title);window.history.pushState(null,"","/");window.scrollTo(0,0)}} className="flex w-full items-center text-sm min-h-11 gap-3 border-t border-white/10">
+                      <span className="truncate">{i.title}</span><span className="ml-auto text-xs text-neutral-400">{TYPE_LABEL[i.type]}</span>
+                    </button>)}
+                  </section>:null;
+                })}
+              </div>}
               {editingProfile&&<StackDialog label="Edit profile" onClose={()=>setEditingProfile(false)} sheet>
                 <div className="stack-dialog-panel w-full max-w-lg rounded-2xl">
                   <div className="flex items-center justify-between p-4"><h2 className="font-semibold">Edit profile</h2>
                     <button className="min-h-11 px-3 stack-good rounded-xl" onClick={()=>setEditingProfile(false)}>Done</button>
                   </div>
                   <div className="stack-dialog-body px-4 pb-4">
+                    <PortraitEditor look={settings} name={settings.displayName||"Stack"} change={updateSettings}/>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <Text
                         label="Display name"
@@ -7200,8 +7112,39 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         {profileFavorites.map(i=><option key={i.id} value={i.id}>{i.title}</option>)}
                       </select>
                     </label>}
-                    <p className="mt-3 text-xs text-neutral-400">Changes save automatically. Manage your banner in Appearance.</p>
-                    <button className="min-h-11 underline" onClick={()=>{setEditingProfile(false);setSettingsTab("appearance");window.history.pushState(null,"","/settings");window.scrollTo(0,0)}}>Appearance</button>
+                    <p className="my-3 text-xs text-neutral-400">Changes save automatically. Select Use picture to apply a crop.</p>
+                  <Panel title="Profile banner">
+                    <Text
+                      label="Banner image URL"
+                      value={settings.bannerImageUrl ?? ""}
+                      onChange={(v) => updateSettings({ bannerImageUrl: v })}
+                      helper="Shown across the top of Stack."
+                    />
+                    <div className="mt-4 overflow-hidden rounded-3xl border border-white/10 min-h-[170px] relative bg-[#03060e]">
+                      <div
+                        className="absolute inset-0 bg-cover bg-center"
+                        style={{
+                          backgroundColor: "var(--stack-custom-banner-base, #03060e)",
+                          backgroundImage: bannerImageUrl
+                            ? `url(${JSON.stringify(bannerImageUrl)})`
+                            : "var(--stack-custom-banner-image, none)",
+                        }}
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/35 to-transparent" />
+                      <div className="relative p-5 sm:p-7 flex items-end min-h-[170px]">
+                        <div>
+                          <div className="stack-section-kicker">Stack profile</div>
+                          <div className="text-2xl font-semibold text-white mt-1">
+                            {settings.displayName?.trim() || settings.usernameTag?.trim() || "Your profile"}
+                          </div>
+                          <div className="text-sm text-neutral-300 mt-1 max-w-xl line-clamp-2">
+                            {settings.profileBio?.trim() || "Your bio preview will appear here."}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </Panel>
+
                   </div>
                 </div>
               </StackDialog>}
@@ -7227,12 +7170,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                     <div className="relative p-3 sm:p-4">
                       <div className="flex items-center gap-3">
-                        <div className="h-12 w-12 rounded-[1.75rem] stack-surface border border-white/15 grid place-items-center text-2xl sm:text-3xl font-semibold text-neutral-100 shrink-0 shadow-xl">
-                          {friendInitials(
-                            selectedFriendProfile.settings.displayName?.trim() ||
-                              selectedFriendProfile.display.primary
-                          )}
-                        </div>
+                        <Avatar look={selectedFriendProfile.settings} name={selectedFriendProfile.display.primary} size={54}/>
 
                         <div className="min-w-0 flex-1">
                           <div className="text-xs uppercase tracking-[0.18em] text-neutral-400">
@@ -7687,9 +7625,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     </div>
                   ) : null}
                 </div>
-              ) : (
+              ) : directory ? (
                 <>
                   <div className="flex items-center justify-between gap-2">
+                    <button className="min-h-11 text-sm" onClick={()=>openDirectory(false)}>‹ My profile</button>
                     <h2 className="text-lg font-semibold">Friends</h2>
                         <button
                           type="button"
@@ -7707,7 +7646,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       </div>
 
 
-                  <div className="stack-surface rounded-3xl border border-white/10 p-4 sm:p-6">
+                  <details className="stack-surface rounded-3xl border border-white/10 p-4 sm:p-6">
+                    <summary className="text-sm cursor-pointer py-2">Add a friend</summary>
                     <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-4 lg:items-end">
                       <div>
                         <div className="text-sm font-medium text-neutral-100">
@@ -7749,12 +7689,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       </div>
                     </div>
 
+                  </details>
                     {friendStatus ? (
-                      <div className="mt-3 rounded-xl bg-white/[0.035] border border-white/10 px-3 py-2 text-xs text-neutral-300">
+                      <div role="status" className="mt-3 rounded-xl bg-white/[0.035] border border-white/10 px-3 py-2 text-xs text-neutral-300">
                         {friendStatus}
                       </div>
                     ) : null}
-                  </div>
 
                   <div className="grid grid-cols-2 gap-2 rounded-2xl stack-surface border border-white/10 p-2">
                     <button
@@ -7808,7 +7748,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       </label>
 
                       {filteredFriendsList.length ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                           {filteredFriendsList.map((f) => {
                             const display = getFriendDisplay(
                               f.friend_id,
@@ -7834,7 +7774,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                                     className="h-11 w-11 rounded-2xl stack-accent border border-white/10 grid place-items-center text-lg font-semibold text-neutral-100 shrink-0"
                                     aria-label={`Open ${display.primary}'s profile`}
                                   >
-                                    {friendInitials(display.primary)}
+                                    <Avatar look={friendSettingsById.get(f.friend_id)} name={display.primary} size={40}/>
                                   </button>
 
                                   <div className="min-w-0 flex-1">
@@ -7868,58 +7808,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                                   </div>
                                 </div>
 
-                                <div className="grid grid-cols-3 gap-2 mt-4">
-                                  <div className="rounded-xl bg-black/20 border border-white/10 px-2 py-2 text-center">
-                                    <div className="text-sm font-medium text-neutral-200">
-                                      {summary?.visible ?? 0}
-                                    </div>
-                                    <div className="text-[10px] text-neutral-600">
-                                      Visible
-                                    </div>
-                                  </div>
-
-                                  <div className="rounded-xl bg-black/20 border border-white/10 px-2 py-2 text-center">
-                                    <div className="text-sm font-medium text-neutral-200">
-                                      {summary?.completed ?? 0}
-                                    </div>
-                                    <div className="text-[10px] text-neutral-600">
-                                      Finished
-                                    </div>
-                                  </div>
-
-                                  <div className="rounded-xl bg-black/20 border border-white/10 px-2 py-2 text-center">
-                                    <div className="text-sm font-medium text-neutral-200">
-                                      {summary?.active ?? 0}
-                                    </div>
-                                    <div className="text-[10px] text-neutral-600">
-                                      Active
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="mt-4 min-h-[40px]">
-                                  {summary?.latest ? (
-                                    <>
-                                      <div className="text-[10px] uppercase tracking-wide text-neutral-600">
-                                        Latest update
-                                      </div>
-
-                                      <div className="text-xs text-neutral-300 mt-1 truncate">
-                                        {summary.latest.title}
-                                        <span className="text-neutral-600">
-                                          {" "}
-                                          • {TYPE_LABEL[summary.latest.type]}
-                                        </span>
-                                      </div>
-                                    </>
-                                  ) : (
-                                    <div className="text-xs text-neutral-600">
-                                      No visible activity yet.
-                                    </div>
-                                  )}
-                                </div>
-
-                                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 mt-4">
+                                <p className="text-xs mt-2 text-neutral-300">{summary?.visible??0} visible · {summary?.completed??0} finished · {summary?.active??0} active</p>
+                                <p className="text-xs truncate mt-1 text-neutral-400">{summary?.latest?"Latest · "+summary.latest.title+" · "+TYPE_LABEL[summary.latest.type]:"No visible activity yet."}</p>
+                                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 mt-2">
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -8000,7 +7891,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                                   >
                                     <div className="flex items-center gap-3">
                                       <div className="h-11 w-11 rounded-xl stack-accent border border-white/10 grid place-items-center text-sm font-semibold text-neutral-100 shrink-0">
-                                        {friendInitials(display.primary)}
+                                        <Avatar name={display.primary} size={40}/>
                                       </div>
 
                                       <div className="min-w-0 flex-1">
@@ -8085,7 +7976,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                                   >
                                     <div className="flex items-center gap-3">
                                       <div className="h-11 w-11 rounded-xl stack-accent border border-white/10 grid place-items-center text-sm font-semibold text-neutral-100 shrink-0">
-                                        {friendInitials(display.primary)}
+                                        <Avatar name={display.primary} size={40}/>
                                       </div>
 
                                       <div className="min-w-0 flex-1">
@@ -8143,7 +8034,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
 
                 </>
-              )}
+              ) : null}
             </div>
           ) : null}
 
@@ -8158,13 +8049,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={loadFriendActivity}
-                  className="text-xs px-3 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15"
-                >
-                  Refresh feed
-                </button>
+
               </div>
 
                 <div className="ui-options" role="group" aria-label="Activity source">
@@ -8174,8 +8059,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 <div className="space-y-2">
                   {activityFeed.length ? (
                     activityFeed.map((a) => (
-                      <div key={a.id} className="ui-event rounded-2xl bg-neutral-950/80 border border-white/10 px-3 py-3 shadow-sm">
-                        <span className="ui-initials" aria-hidden="true">{friendInitials(a.actorName)}</span>
+                      <div key={a.id} data-event={a.id} className="ui-event rounded-2xl bg-neutral-950/80 border border-white/10 px-3 py-3 shadow-sm">
+                        <Avatar look={a.id.startsWith("self:")?settings:friendSettingsById.get(a.actorId)} name={a.actorName}/>
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="min-w-0">
                             <div className="text-sm text-neutral-200 break-words">
@@ -8375,8 +8260,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
               {settingsTab==="menu" ? <div className="pref-menu stack-surface">
                 {([
-                  ["profile","Account","Verified session and sign-in"],
-                  ["appearance","Appearance","Theme, banner, background and layout"],
+                  ["profile","Account","Email and password"],
+                  ["appearance","Appearance","Theme, background and layout"],
                   ["behavior","Library defaults","Start page, ratings and tracking"],
                   ["motion","Sound & motion","Effects and touch feedback"],
                   ["privacy","Privacy & friends","List details, sharing and preview"],
@@ -8388,14 +8273,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
               {settingsTab === "profile" ? (
                 <div className="space-y-4">
                   <Panel title="Account">
-                    <div className="mb-4 rounded-2xl border border-emerald-400/15 bg-emerald-400/[0.05] px-4 py-3">
-                      <div className="text-[10px] uppercase tracking-[0.16em] text-emerald-300/70">Verified Stack session</div>
-                      <div className="text-sm text-neutral-200 mt-1 break-all">{authEmail || "Authenticated user"}</div>
-                      {userId ? <div className="text-[10px] text-neutral-600 mt-1 break-all">User ID: {userId}</div> : null}
-                      <div className="text-[11px] text-neutral-500 mt-2">If this is not your account, log out immediately</div>
-                    </div>
+                    {userId&&<AccountIdentity key={userId} uid={userId} email={authEmail}/>}
                     {userId && authEmail && <details className="mb-4 rounded-2xl border border-white/15 p-4">
-                      <summary className="cursor-pointer text-sm font-semibold py-2">Email sign-in</summary>
+                      <summary className="cursor-pointer text-sm font-semibold py-2">{githubLogin?"Set or change email password":"Change password"}</summary>
                       <SetStackPassword key={userId} userId={userId} email={authEmail} />
                     </details>}
 
@@ -8407,37 +8287,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
               {settingsTab === "appearance" ? (
                 <div className="space-y-4">
-                  <Panel title="Profile banner">
-                    <Text
-                      label="Banner image URL"
-                      value={settings.bannerImageUrl ?? ""}
-                      onChange={(v) => updateSettings({ bannerImageUrl: v })}
-                      helper="Shown across the top of Stack."
-                    />
-                    <div className="mt-4 overflow-hidden rounded-3xl border border-white/10 min-h-[170px] relative bg-[#03060e]">
-                      <div
-                        className="absolute inset-0 bg-cover bg-center"
-                        style={{
-                          backgroundColor: "var(--stack-custom-banner-base, #03060e)",
-                          backgroundImage: bannerImageUrl
-                            ? `url(${JSON.stringify(bannerImageUrl)})`
-                            : "var(--stack-custom-banner-image, none)",
-                        }}
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/35 to-transparent" />
-                      <div className="relative p-5 sm:p-7 flex items-end min-h-[170px]">
-                        <div>
-                          <div className="stack-section-kicker">Stack profile</div>
-                          <div className="text-2xl font-semibold text-white mt-1">
-                            {settings.displayName?.trim() || settings.usernameTag?.trim() || "Your profile"}
-                          </div>
-                          <div className="text-sm text-neutral-300 mt-1 max-w-xl line-clamp-2">
-                            {settings.profileBio?.trim() || "Your bio preview will appear here."}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </Panel>
+
                   <Panel title="Appearance" right={<span className="text-xs text-neutral-500">Layout, color, density, and shape</span>}>
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       <div className="rounded-2xl bg-neutral-950/72 border border-white/10 p-4">
@@ -8835,6 +8685,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                   />
                 ) : libraryStyle === "poster" ? (
                   <MediaPosterGrid
+                    key={view}
+                    page={view}
+                    depth={posterDepth}
                     items={filtered}
                     onDelete={removeItem}
                     onUpdate={updateItem}
@@ -9074,13 +8927,14 @@ function StatusColumn({ status, title, children }: { status: Status; title: stri
 }
 
 export function MediaPosterGrid({
-  items,
+  page="all",depth,items,
   onDelete,
   onUpdate,
   friendsById,
   ratingFormat,
   displayPrefs,
 }: {
+  page?:string;depth?:React.RefObject<Map<string,number>>;
   items: MediaItem[];
   onDelete: (id: string) => void;
   onUpdate: (id: string, patch: ItemChange) => void;
@@ -9088,20 +8942,30 @@ export function MediaPosterGrid({
   ratingFormat: RatingFormat;
   displayPrefs: ListDisplayPreferences;
 }) {
-  return (
-    <div className="stack-poster-grid">
-      {items.map((item) => (
-        <MediaPosterCard
-          key={item.id}
-          item={item}
-          onDelete={() => onDelete(item.id)}
-          onUpdate={(patch) => onUpdate(item.id, patch)}
-          friendsById={friendsById}
-          ratingFormat={ratingFormat}
-          displayPrefs={displayPrefs}
-        />
-      ))}
-    </div>
+  const [limit,setLimit]=useState(()=>depth?.current?.get(page)??36);
+  useEffect(()=>{depth?.current?.set(page,limit)},[page,depth,limit]);
+  const next=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    const button=next.current;
+    if(!button||typeof IntersectionObserver==="undefined")return;
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(e=>e.isIntersecting)){observer.disconnect();setLimit(n=>n+36)}
+    },{rootMargin:"900px"});
+    observer.observe(button);
+    return ()=>observer.disconnect();
+  },[items.length,limit]);
+  const handlers=useRef({onDelete,onUpdate});
+  useLayoutEffect(()=>{handlers.current={onDelete,onUpdate}},[onDelete,onUpdate]);
+  const cards=useMemo(()=>items.map(item=>(
+    <MediaPosterCard key={item.id} item={item}
+      onDelete={()=>handlers.current.onDelete(item.id)}
+      onUpdate={patch=>handlers.current.onUpdate(item.id,patch)}
+      friendsById={friendsById} ratingFormat={ratingFormat} displayPrefs={displayPrefs}/>
+  )),[items,friendsById,ratingFormat,displayPrefs]);
+  return (<>
+    <div className="stack-poster-grid">{cards.slice(0,limit)}</div>
+    {limit<items.length&&<button className="w-full min-h-11 text-sm" ref={next} onClick={()=>setLimit(n=>n+36)}>Show more · {items.length-limit} remaining</button>}
+    </>
   );
 }
 
@@ -11890,43 +11754,41 @@ function BarRow({ label, value, total }: { label: string; value: number; total: 
   );
 }
 
-function PieChartSimple({ data }: { data: Array<{ label: string; value: number }> }) {
-  const total = Math.max(1, data.reduce((a, b) => a + (b.value || 0), 0));
-  let acc = 0;
-
-  const r = 38;
-  const cx = 45;
-  const cy = 45;
-
-  const COLORS = PIE_COLORS;
-
-  const slices = data.map((d, idx) => {
-    const v = Math.max(0, d.value || 0);
-    const start = (acc / total) * Math.PI * 2;
-    acc += v;
-    const end = (acc / total) * Math.PI * 2;
-
-    const x1 = cx + r * Math.cos(start);
-    const y1 = cy + r * Math.sin(start);
-    const x2 = cx + r * Math.cos(end);
-    const y2 = cy + r * Math.sin(end);
-
-    const largeArc = end - start > Math.PI ? 1 : 0;
-
-    const path = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`;
-    const fill = COLORS[idx % COLORS.length];
-
-    return <path key={d.label} d={path} fill={fill} fillOpacity={0.9} stroke="white" strokeOpacity={0.08} />;
-  });
-
-  return (
-    <div className="shrink-0 mx-auto sm:mx-0">
-      <svg width={90} height={90} viewBox="0 0 90 90" className="block">
-        <circle cx={cx} cy={cy} r={r} fill="transparent" stroke="white" strokeOpacity={0.08} />
-        {slices}
-      </svg>
+function PieChartSimple({data}:{data:Array<{label:string;value:number}>}){
+  const [selected,select]=useState("");
+  const total=data.reduce((sum,d)=>sum+d.value,0);
+  const active=Math.max(0,data.findIndex(d=>d.label===selected));
+  const current=data[active];
+  let offset=0;
+  return <figure>
+    <div className="grid sm:grid-cols-[180px_minmax(0,1fr)] gap-4 items-center">
+      <div className="relative mx-auto w-44 aspect-square">
+        <svg viewBox="0 0 110 110" aria-hidden="true" className="w-full -rotate-90">
+          {data.map((d,i)=>{
+            const start=offset;
+            const length=100*d.value/total;
+            offset+=length;
+            const gap=data.length===1?0:Math.min(.7,length*.2);
+            return <circle key={d.label} cx="55" cy="55" r="42" pathLength="100" fill="none" stroke={PIE_COLORS[i]} strokeWidth={i===active?19:14}
+              strokeDasharray={String(length-gap)+" "+String(100-length+gap)} strokeDashoffset={-start} pointerEvents="visibleStroke"
+              onMouseEnter={()=>select(d.label)} onClick={()=>select(d.label)} className="cursor-pointer">
+              <title>{d.label+" · "+d.value+" · "+(length).toFixed(1)+"%"}</title></circle>
+          })}
+        </svg>
+        <div className="absolute inset-0 grid place-content-center text-center pointer-events-none" aria-live="polite">
+          <b className="text-xl">{(current.value*100/total).toFixed(1)}%</b><span className="text-xs truncate max-w-24">{current.label}</span>
+        </div>
+      </div>
+      <div className="min-w-0">
+        {data.map((d,i)=><button key={d.label} type="button" aria-pressed={active===i} onFocus={()=>select(d.label)} onClick={()=>select(d.label)} onMouseEnter={()=>select(d.label)}
+          className="w-full min-h-11 grid grid-cols-[12px_minmax(0,1fr)_auto_54px] gap-2 px-2 items-center rounded-lg text-left text-xs tabular-nums aria-pressed:bg-white/10">
+          <span className="h-3 w-3 rounded-full" style={{background:PIE_COLORS[i]}}/><span className="break-words">{d.label}</span><b>{d.value}</b>
+          <span className="text-right">{(100*d.value/total).toFixed(1)}%</span>
+        </button>)}
+      </div>
     </div>
-  );
+    <figcaption className="text-xs text-neutral-400 mt-2">Share of {total} genre mentions across the top {data.length}. Titles may have multiple genres.</figcaption>
+  </figure>
 }
 
 function Select({
