@@ -19,8 +19,9 @@ test("dialogs use the browser top layer and track keyboard viewport changes", ()
   assert.match(css, /env\(safe-area-inset-bottom, 0px\)/);
 });
 
-test("entry, note and filter dialogs share the top-layer layout", () => {
-  assert.equal((app.match(/<StackDialog\b/g) || []).length, 5);
+test("entry, note, profile and filter dialogs share the top-layer layout", () => {
+  assert.equal((app.match(/<StackDialog\b/g) || []).length, 6);
+  assert.match(app, /<StackDialog label="Edit profile"/);
   assert.match(profile, /<StackDialog\b/);
   assert.match(profile, /stack-dialog-body/);
   assert.doesNotMatch(app, /stack-mobile-scroll-panel/);

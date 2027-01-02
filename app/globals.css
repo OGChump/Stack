@@ -409,7 +409,7 @@ body:has(dialog.stack-dialog[open]) {
 /* Home Screen mode has no Safari toolbar. Some iOS versions report a taller
    viewport than the touchable region, so anchor the panel from the top and
    reserve a real bottom gutter even when the safe-area value is stale or zero. */
-.stack-app-edit-actions, .stack-installed-refresh { display: none; }
+.stack-installed-refresh { display: none; }
 html[data-stack-ios-app="1"] .stack-installed-refresh { display: block; }
 dialog.stack-dialog[data-stack-ios-app="1"][open] {
   align-items: flex-start;
@@ -428,13 +428,6 @@ dialog.stack-dialog[data-stack-ios-app="1"][open] {
 dialog.stack-dialog[data-stack-ios-app="1"] .stack-detail-panel {
   height: 100%;
 }
-dialog.stack-dialog[data-stack-ios-app="1"] .stack-browser-header-save { display: none; }
-dialog.stack-dialog[data-stack-ios-app="1"] .stack-app-edit-actions {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 8px;
-  padding: 8px 12px;
-}
 dialog.stack-dialog[data-stack-ios-app="1"] .stack-dialog-body {
   scroll-padding-block: 12px;
 }
@@ -444,10 +437,6 @@ dialog.stack-dialog[data-stack-ios-app="1"] :is(input, textarea, select) {
 dialog.stack-dialog[data-stack-ios-app="1"][data-stack-typing="1"][open] {
   /* The keyboard is now the lower edge of the visible region. */
   padding-bottom: 8px;
-}
-dialog.stack-dialog[data-stack-ios-app="1"][data-stack-typing="1"] .stack-detail-panel > .stack-dialog-actions {
-  /* Save and Cancel remain reachable in the top action row while typing. */
-  display: none;
 }
 @media (orientation: landscape) and (max-height: 500px) {
   dialog.stack-dialog[data-stack-ios-app="1"] .stack-detail-header {
@@ -459,11 +448,6 @@ dialog.stack-dialog[data-stack-ios-app="1"][data-stack-typing="1"] .stack-detail
     flex: 1;
     min-width: 0;
     padding-block: 4px;
-    border-bottom: 0;
-  }
-  dialog.stack-dialog[data-stack-ios-app="1"] .stack-app-edit-actions {
-    flex: 0 0 auto;
-    padding: 4px 8px;
     border-bottom: 0;
   }
   dialog.stack-dialog[data-stack-ios-app="1"][open] {
@@ -481,4 +465,18 @@ dialog.stack-dialog[data-stack-ios-app="1"][data-stack-typing="1"] .stack-detail
   html[data-stack-ios-app="1"] .ui-stack {
     padding-bottom: max(120px, calc(110px + env(safe-area-inset-bottom, 0px)));
   }
+}
+
+@media (max-width: 639px) {
+  .ui-stack .ui-options.flex.flex-wrap:has(> button:nth-child(3):last-child) {
+    grid-template-columns: 1fr 1.25fr 1fr;
+  }
+  .ui-stack .ui-options.flex.flex-wrap:has(> button:nth-child(3):last-child) button {
+    padding-inline: 3px;
+    white-space: normal;
+    min-height: 44px;
+  }
+}
+@media (max-width: 1023px) {
+  .metric-strip > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }

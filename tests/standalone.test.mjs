@@ -29,15 +29,16 @@ test("a keyboard with a stale full height still leaves a conservative form area"
 test("pinch zoom does not trigger the keyboard height estimate", () => {
   assert.deepEqual(installedViewportBounds({...full, visualHeight:650,visualWidth:300,offsetTop:80,offsetLeft:30,scale:1.3},{typing:true,restingHeight:844}),{width:300,height:650,top:80,left:30});
 });
-test("installed edits have top Save and Cancel controls before the scrolling body", () => {
+test("installed edits have one Save button and Cancel after the scrolling body", () => {
   const app=read("components/StackApp.tsx");
   const css=read("app/globals.css");
   const detail=app.slice(app.indexOf("function MediaItemDetailModal("),app.indexOf("function FriendReadOnlyBoardView("));
-  const top=detail.slice(detail.indexOf('className="stack-app-edit-actions'),detail.indexOf('className="stack-dialog-body'));
-  assert.match(top,/onClick=\{saveEditing\}/);
-  assert.match(top,/onClick=\{cancelEditing\}/);
+  const actions=detail.slice(detail.indexOf('className="stack-dialog-actions'));
+  assert.equal(detail.match(/onClick=\{saveEditing\}/g)?.length,1);
+  assert.match(actions,/onClick=\{saveEditing\}/);
+  assert.match(actions,/onClick=\{cancelEditing\}/);
+  assert.doesNotMatch(css,/data-stack-typing[^{}]*stack-dialog-actions\s*\{[^}]*display:\s*none/);
   assert.match(css,/data-stack-ios-app="1"\]\[open\]\s*\{[^}]*max\(56px/s);
-  assert.match(css,/data-stack-ios-app="1"\].*stack-app-edit-actions/s);
 });
 test("updates are user-initiated and blocked while the library has unsaved edits", () => {
   const pwa=read("components/StackPwa.tsx");
