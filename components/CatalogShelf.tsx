@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { catalogJSON } from "@/lib/discoverCache";
 import React,{useEffect,useState} from "react";
 import {supabase} from "@/lib/supabaseClient";
@@ -35,9 +36,9 @@ export function CatalogShelf({items,add,upcoming}:{items:MediaItem[];add:(card:C
  },[id,type,upcoming,retry]);
  return <section className="stack-surface rounded-3xl p-5 space-y-4">
  {upcoming?<h3>Upcoming movies and TV · Next 90 days</h3>:<select aria-label="Library title" className="w-full rounded-xl p-3 bg-neutral-900" value={seed?.id??""} onChange={e=>choose(e.target.value)}>{choices.map(i=><option key={i.id} value={i.id}>{i.title}</option>)}</select>}
- {msg&&<button onClick={()=>refresh(v=>v+1)}>{msg}</button>}
- <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-4">{rows.map(c=>{
+ {msg==="Loading…"?<div className="catalog-wait grid grid-cols-2 sm:grid-cols-4 gap-3" role="status" aria-label="Loading series">{[1,2,3,4].map(i=><div key={i} className="aspect-[2/3] rounded-xl bg-white/10"/>)}</div>:msg&&<button onClick={()=>refresh(v=>v+1)}>{msg}</button>}
+ <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-4">{rows.map((c,index)=>{
  const match=matches.get(c.type+":"+c.id);
- return <div key={c.type+c.id} className="text-sm space-y-2">{c.posterUrl&&<img loading="lazy" decoding="async" className="rounded-xl aspect-[2/3] object-cover w-full" alt="" src={c.posterUrl}/>}<div>{c.title}</div><div className="text-xs text-neutral-400">{c.date} · {c.type==="tv"?"TV":"Movie"}</div>{!upcoming&&type==="tv"?null:match?<span className="text-emerald-300">{match.status.replace("_"," ")}</span>:<button className="rounded-xl border border-white/15 p-2" onClick={()=>add(c)}>+ Planned</button>}</div>
+ return <div key={c.type+c.id} className="series-card text-sm space-y-2">{c.posterUrl&&<Image unoptimized width={342} height={513} loading={index<2?"eager":"lazy"} decoding="async" className="rounded-xl aspect-[2/3] object-cover w-full" alt="" src={c.posterUrl}/>}<div>{c.title}</div><div className="text-xs text-neutral-400">{c.date} · {c.type==="tv"?"TV":"Movie"}</div>{!upcoming&&type==="tv"?null:match?<span className="text-emerald-300">{match.status.replace("_"," ")}</span>:<button className="rounded-xl border border-white/15 p-2" onClick={()=>add(c)}>+ Planned</button>}</div>
  })}</div></section>
 }

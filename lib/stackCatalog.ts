@@ -1,16 +1,16 @@
 import { supabase } from "./supabaseClient";
 
-async function requestMovieData(url: URL) {
+async function requestMovieData(url: URL, signal?:AbortSignal) {
   const {data, error} = await supabase.auth.getSession();
   if (error || !data.session) throw new Error("Sign in to search for movies and TV.");
   return fetch(url.pathname + url.search, {
     headers: {Authorization: "Bearer " + data.session.access_token},
-    signal: AbortSignal.timeout(18000)
+    signal: signal ?? AbortSignal.timeout(18000)
   });
 }
 
 type TmdbSearchResult = {
-  results?: Array<{ id: number; title?: string; name?: string; release_date?: string; first_air_date?: string }>;
+  results?: Array<{ id: number; original_title?:string; original_name?:string; title?: string; name?: string; release_date?: string; first_air_date?: string }>;
 };
 
 type TmdbGenre = { name: string };
@@ -48,12 +48,12 @@ type TmdbTrendingResult = {
 
 type TmdbGenreListResult = { genres?: Array<{ id: number; name: string }> };
 
-export async function tmdbSearch(title: string, type: "movie" | "tv"): Promise<TmdbSearchResult> {
+export async function tmdbSearch(title: string, type: "movie" | "tv",signal?:AbortSignal): Promise<TmdbSearchResult> {
   const url = new URL(`/api/stack-catalog/search/${type}`,window.location.origin);
   url.searchParams.set("query", title);
   url.searchParams.set("include_adult", "false");
 
-  const res = await requestMovieData(url);
+  const res = await requestMovieData(url,signal);
   if (!res.ok) throw new Error(`TMDB search failed (${res.status}).`);
   return (await res.json()) as TmdbSearchResult;
 }

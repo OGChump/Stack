@@ -1,9 +1,48 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useState } from "react";
-import { isIOSHomeScreenApp } from "@/lib/stackViewport";
+import { isTypingControl,isIOSHomeScreenApp } from "@/lib/stackViewport";
 
-export default function StackPwa() {
+export default function StackPwa({build}:{build?:string}) {
+  useEffect(()=>{
+    let settle=0;
+    const adjust=()=>{
+      clearTimeout(settle);
+      settle=window.setTimeout(()=>{
+        const input=document.activeElement;
+        const typing=isTypingControl(input);
+        document.documentElement.dataset.typing=typing?"1":"0";
+        if(!typing||!input||input.closest("dialog")||innerWidth>=640)return;
+        const vv=window.visualViewport, box=input.getBoundingClientRect();
+        const top=vv?.offsetTop??0;
+        if(box.bottom>top+(vv?.height??innerHeight)-12||box.top<top)input.scrollIntoView({block:"center",behavior:"instant"});
+      },100);
+    };
+    document.addEventListener("focusin",adjust);
+    document.addEventListener("focusout",adjust);
+    visualViewport?.addEventListener("resize",adjust);
+    return ()=>{clearTimeout(settle);document.removeEventListener("focusin",adjust);document.removeEventListener("focusout",adjust);visualViewport?.removeEventListener("resize",adjust);delete document.documentElement.dataset.typing};
+  },[]);
+  useEffect(()=>{
+    if(!build||!(isIOSHomeScreenApp()||matchMedia("(display-mode: standalone)").matches))return;
+    let stopped=false,last=0;
+    async function check(){
+      if(document.hidden||!navigator.onLine||Date.now()-last<30000)return;
+      last=Date.now();
+      try{
+        const response=await fetch("/api/stack-version",{cache:"no-store",signal:AbortSignal.timeout(8000)});
+        if(!response.ok)return;
+        const next=(await response.json()).build;
+        if(!stopped&&typeof next==="string"&&next&&next!==build&&!document.hidden){
+          if(sessionStorage.getItem("stack-last-update")===next)return;
+          window.dispatchEvent(new CustomEvent("stack-update",{detail:next}));
+        }
+      }catch{ /* Retry on resume. */ }
+    }
+    const timer=setInterval(check,300000);
+    document.addEventListener("visibilitychange",check);window.addEventListener("pageshow",check);window.addEventListener("online",check);
+    return ()=>{stopped=true;clearInterval(timer);document.removeEventListener("visibilitychange",check);window.removeEventListener("pageshow",check);window.removeEventListener("online",check)};
+  },[build]);
   useLayoutEffect(() => {
     if (isIOSHomeScreenApp()) document.documentElement.dataset.stackIosApp = "1";
     return () => { delete document.documentElement.dataset.stackIosApp; };
@@ -14,7 +53,7 @@ export default function StackPwa() {
         !("serviceWorker" in navigator)) return;
 
     // Check for worker updates after a suspended Home Screen app resumes.
-    // Never reload a page automatically: it might contain unsaved edits.
+    // Worker activation never interrupts editing.
     let registration: ServiceWorkerRegistration | undefined;
     let stopped = false;
     let lastChecked = 0;

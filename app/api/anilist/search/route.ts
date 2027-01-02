@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
     }
     const rows = Array.isArray(raw.data?.Page?.media) ? raw.data!.Page!.media! : [];
     const results = rows.filter((row) => row?.id).map((row) => ({
-      id: row.id,
+      id: row.id,aliases:[row.title?.english,row.title?.romaji,row.title?.native].filter(Boolean),
       date:row.startDate?.year&&row.startDate.month&&row.startDate.day?[row.startDate.year,row.startDate.month,row.startDate.day].map(v=>String(v).padStart(2,"0")).join("-"):undefined,
       title: row.title?.english || row.title?.romaji || row.title?.native || "",
       coverUrl: row.coverImage?.extraLarge || row.coverImage?.large || row.coverImage?.medium || undefined,

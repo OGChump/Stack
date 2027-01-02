@@ -20,7 +20,7 @@ export function StackNavigation({view,main,actions,counts,mobile=false}:{view:st
   const library=main.some(n=>n.key===view);
   const social=["friends","feed","settings","feedback"].includes(view);
   const pages=[{key:"all",label:"Library",href:"/"},...actions];
-  const draw=(n:Entry)=><Link key={n.key} href={n.href} data-page={n.key} aria-current={(n.key==="all"?library:n.label==="Profile"?social:view===n.key)?"page":undefined}>
+  const draw=(n:Entry)=><Link key={n.key} href={n.href} data-page={n.key} aria-current={(n.key==="all"?library:n.label==="Profile"&&mobile?social:view===n.key)?"page":undefined}>
     <Icon name={n.key}/><span>{n.label}</span>
   </Link>;
   const primary=["all","discover","add","stats","friends"].map(k=>{
@@ -32,9 +32,9 @@ export function StackNavigation({view,main,actions,counts,mobile=false}:{view:st
   </nav>;
   return <>
     <nav className="ui-nav" aria-label="Stack navigation">
-      {primary}
+      {["all","discover","stats","friends","feed","feedback","settings","add"].map(k=>{const n=pages.find(p=>p.key===k)!;return draw(k==="friends"?{...n,label:"Profile"}:n)})}
     </nav>
-    {social && <nav className="ui-status" aria-label="Profile pages">
+    {social && <nav className="ui-status profile-links" aria-label="Profile pages">
       {["friends","feed","settings","feedback"].map(k=>draw(pages.find(n=>n.key===k)!))}
     </nav>}
     {library && <nav className="ui-status" aria-label="Library status">

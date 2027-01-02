@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { catalogJSON } from "@/lib/discoverCache";
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
@@ -48,6 +49,15 @@ type Book = {
   first_publish_year?: number;
   publish_date?: string[];
 };
+function distinctReleases(rows: Result[]){
+  const signature=(r:Result)=>titleKey(r)+"|"+r.date;
+  const anime=new Map(rows.filter(r=>r.type==="anime"&&r.date).map(r=>[signature(r),r]));
+  return rows.filter(r=>r.type!=="tv"||!anime.has(signature(r))).map(r=>{
+    if(r.type!=="anime")return r;
+    const tv=rows.find(t=>t.type==="tv"&&signature(t)===signature(r));
+    return tv ? {...r,tags:Array.from(new Set([...(r.tags??[]),...(tv.tags??[])]))}:r;
+  });
+}
 const key = (r: Result) => r.type + (r.bookKey || r.id || titleKey(r));
 const control =
   "bg-neutral-900 border border-white/15 rounded-xl px-3 py-2 w-full text-base min-h-11";
@@ -71,7 +81,7 @@ function Discovery({
   const [sort, order] = useState("popularity.desc"),
     [from, start] = useState(""),
     [to, end] = useState("");
-  const [period, range] = useState("both"),
+  const [period, range] = useState("next"),
     [page, turn] = useState(1),
     [selectedGenres, filter] = useState<number[]>([]),
     [matchAll, setMatchAll] = useState(false);
@@ -83,6 +93,19 @@ function Discovery({
     [status, message] = useState(""),
     [busy, loading] = useState(false);
   const catalogPage = useRef(1);
+  const [revision,refresh]=useState(0);
+  const fetched=useRef(0);
+  useEffect(()=>{
+    if(picks)return;
+    const check=()=>{
+      if(!document.hidden && navigator.onLine && Date.now()-fetched.current>300000){
+        cache.current.clear();refresh(n=>n+1);
+      }
+    };
+    document.addEventListener("visibilitychange",check);
+    window.addEventListener("online",check);
+    return ()=>{document.removeEventListener("visibilitychange",check);window.removeEventListener("online",check)};
+  },[picks]);
   const cache = useRef(new Map<string, Result[]>());
   const pool = useRef<Result[]>([]);
   const rankedPool=useRef<{items:MediaItem[];rows:Result[]}|null>(null);
@@ -233,7 +256,7 @@ function Discovery({
     tell("");
     const cached = cache.current.get(String(page));
     if (cached) {
-      show(picks ? cached.filter(r=>!lookup(r)) : cached);
+      show(cached);
       message("");
       loading(false);
       return;
@@ -332,7 +355,7 @@ function Discovery({
               (i) => i.type === type && i.tmdbId && (focus || weight(i) > 0),
             )
             .sort((a, b) => weight(b) - weight(a));
-          const seed = seeds[round % seeds.length];
+          const seed = seeds[oldRound.current % seeds.length];
           const [meta, rec, res] = await Promise.all([
             genreCache.current.has(type)
               ? {genres:genreCache.current.get(type)}
@@ -414,7 +437,7 @@ function Discovery({
               id: 0,
               bookKey: b.key,
               title: b.title,
-              tags: b.subject?.slice(0, 6),
+              tags: b.subject?.filter(t=>!/^nyt:/i.test(t)).slice(0, 6),
               posterUrl: b.cover_i
                 ? "https://covers.openlibrary.org/b/id/" + b.cover_i + "-M.jpg"
                 : undefined,
@@ -470,8 +493,8 @@ function Discovery({
           if (early.size) {
             const visible = [...early.values()];
             if (releases) visible.sort((a,b)=>a.date!.localeCompare(b.date!));
-            show(visible);
-            message("Loading remaining catalogs…");
+            show(releases?distinctReleases(visible):visible);
+            message("");
           }
         }
         return cards;
@@ -490,8 +513,9 @@ function Discovery({
             if (!unique.has(key(r))) unique.set(key(r), r);
           }
       let result = [...unique.values()];
-      if (releases) result.sort((a, b) => a.date!.localeCompare(b.date!));
+      if (releases) result=distinctReleases(result).sort((a, b) => a.date!.localeCompare(b.date!));
       if (picks) {
+        const known=libraryLookup(list);
         const combined = new Map(
           pool.current.map((r) => [titleKey(r) + r.type, r]),
         );
@@ -501,7 +525,7 @@ function Discovery({
             result.filter(
               (r) =>
                 r.type === k &&
-                !lookup(r) &&
+                !known(r) &&
                 !history.current.has(titleKey(r)),
             ).length >= 8;
           if (!enough)
@@ -527,7 +551,11 @@ function Discovery({
           kind === "all",
         );
       }
-      if (result.length && (!failed.length || picks)) cache.current.set(String(page), result);
+      if(result.length&&(!failed.length||picks)){
+        if(!picks&&cache.current.size>=12)cache.current.delete(cache.current.keys().next().value!);
+        cache.current.set(String(page),result);
+      }
+      fetched.current=Date.now();
       show(result);
       message(
         [
@@ -542,8 +570,8 @@ function Discovery({
       loading(false);
     }
     loading(true);
-    show([]);
-    message("Loading…");
+    if(!cache.current.size && !revision)show([]);
+    message("");
     const timer = setTimeout(
       () =>
         run().catch(() => {
@@ -559,7 +587,7 @@ function Discovery({
       controller.abort();
     };
   }, [
-    mode,
+    revision,mode,
     kind,
     sort,
     from,
@@ -575,7 +603,7 @@ function Discovery({
     <option key={i.id} value={i.id}>{i.title} · {labels[i.type]}</option>) : null, [picks,items]);
   const grid = (cards: Result[]) => (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-      {cards.map((r) => {
+      {cards.map((r,index) => {
         const found = lookup(r);
         return (
           <article
@@ -584,8 +612,8 @@ function Discovery({
           >
             <div className="aspect-[2/3] bg-white/5">
               {r.posterUrl && (
-                <img
-                  loading="lazy" decoding="async"
+                <Image unoptimized width={342} height={513}
+                  loading={index<2?"eager":"lazy"} decoding="async"
                   alt=""
                   className="w-full h-full object-cover"
                   onError={(e) => {
@@ -764,8 +792,9 @@ function Discovery({
         </button>
       </div>
       {picks && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 sm:grid-cols-3 items-end gap-3">
+        <details className="ui-fold">
+          <summary>Random & extra picks</summary>
+          <div className="grid grid-cols-2 sm:grid-cols-3 items-end gap-3 mt-3">
             <label className="text-xs">
               Random format
               <select
@@ -799,7 +828,7 @@ function Discovery({
           </div>
           <div role="status">{hint || (extras.length ? caption : "")}</div>
           <div key={extras.map(key).join(",")} className={extras.length?"stack-pick w-full":""}>{grid(extras)}</div>
-        </div>
+        </details>
       )}
     </section>
   );

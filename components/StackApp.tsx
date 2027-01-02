@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
+import Image from "next/image";
 import { SetStackPassword } from "./EmailAccess";
 import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -183,7 +184,7 @@ type IgdbSearchResponse = {
 };
 
 type AnilistSearchResponse = {
-  results: Array<{ date?:string; id: number; title: string; coverUrl?: string; genres?: string[] }>;
+  results: Array<{ aliases?:string[]; date?:string; id: number; title: string; coverUrl?: string; genres?: string[] }>;
   error?: string;
 };
 
@@ -209,6 +210,7 @@ type PendingStackBackup = {
 };
 
 type Suggestion = {
+  aliases?:string[];
   releaseDate?: string; bookKey?: string;
   key: string;
   provider: "tmdb" | "igdb" | "anilist" | "openlibrary";
@@ -1836,23 +1838,33 @@ async function mapImportWithConcurrency<T, R>(
 
 /* ================= APP ================= */
 
-export default function StackApp({ view: initialView = "all" }: { view?: StackView }) {
-  const pathname = usePathname();
   const routes: Record<string, StackView> = {
     "/":"all", "/completed":"completed", "/in-progress":"in_progress",
     "/planned":"planned", "/dropped":"dropped", "/add":"add", "/stats":"stats",
     "/friends":"friends", "/discover":"discover", "/feed":"feed",
     "/feedback":"feedback", "/settings":"settings"
   };
+
+function cleanSubject(value:string){
+  return value.trim().replace(/,\s*fiction$/i,"").replace(/^nyt:.*$/i,"");
+}
+function displayTags(tags:string[]){
+  return uniqTags(tags.map(cleanSubject).filter(Boolean));
+}
+export default function StackApp({ view: initialView = "all" }: { view?: StackView }) {
+  const pathname = usePathname();
   const view = routes[pathname ?? ""] ?? initialView;
   const [syncFailed, setSyncFailed] = useState(false);
   const [listsOpen,showLists]=useState(false);
   useEffect(() => { showLists(false); setMobileFiltersOpen(false); }, [view]);
+  const [visited,visit]=useState<string[]>([]);
   const [section,setSection]=useState("For you"),[statsSection,setStatsSection]=useState("Overview");
+  useEffect(()=>{if(view==="discover")visit(old=>old.includes(section)?old:[...old,section])},[section,view]);
   const [minScore,setMinScore]=useState(""),[maxScore,setMaxScore]=useState(""),[yearFilter,setYearFilter]=useState("");
   const [statsMonth, setStatsMonth] = useState<string>("all");
   const [items, setItems] = useState<MediaItem[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
+  useEffect(()=>{visit([]);positions.current.clear();setUpdateReady(false)},[userId]);
   const [authEmail, setAuthEmail] = useState<string>("");
   const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const [hasSessionDisplayCache, setHasSessionDisplayCache] = useState(false);
@@ -1966,7 +1978,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   }, [settings.defaultBoardView, userId, loadedUserId]);
 
   const [autofillStatus, setAutofillStatus] = useState("");
-  const [autoAutofill, setAutoAutofill] = useState(true);
+  const autoAutofill = true;
   const autofillTimer = useRef<number | null>(null);
   const lastAutofillKey = useRef<string>("");
 
@@ -2546,7 +2558,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [friendProfileView, setFriendProfileView] = useState<"all" | Status>("all");
   const [friendProfileQuery, setFriendProfileQuery] = useState("");
   const [friendProfileSortMode, setFriendProfileSortMode] = useState<SortMode>("updated");
-  const [friendProfileBoardView, setFriendProfileBoardView] = useState(false);
+  const [friendLayout,setFriendLayout]=useState("poster");
+  const [friendFormat,setFriendFormat]=useState("all");
+  useEffect(()=>{setFriendLayout("poster");setFriendFormat("all")},[selectedFriendProfileId]);
 
   const isAdminUser = !!userId && STACK_ADMIN_USER_IDS.includes(userId);
   const [adminFeedbackRows, setAdminFeedbackRows] = useState<AdminFeedbackEntry[]>([]);
@@ -3485,6 +3499,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         return;
       }
       if (!options?.background) setSyncFailed(false);
+      const loadVersion=versionRef.current;
       const generation = ++loadGenerationRef.current;
       const isCurrentLoad = () =>
         generation === loadGenerationRef.current &&
@@ -3607,7 +3622,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       }
 
       // Do not swap the currently edited state for a background snapshot.
-      if (options?.background && (cloudDirtyRef.current || savePendingCountRef.current > 0)) return;
+      if (options?.background && (versionRef.current!==loadVersion || cloudDirtyRef.current || savePendingCountRef.current > 0 || document.querySelector("dialog[open]"))) return;
 
       // The cloud row is authoritative. Local backups are refreshed FROM cloud,
       // never the other way around automatically.
@@ -3767,6 +3782,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       const queued = persistQueueRef.current.catch(() => {}).then(commit);
       persistQueueRef.current = queued.then(() => {}, () => {});
       try { await queued; }
+      catch {if(activeAuthUserRef.current===uidStr)setSaveStatus("Sync interrupted. Keep Stack open and retry when connected.");}
       finally { savePendingCountRef.current = Math.max(0, savePendingCountRef.current - 1); }
     },
     [cloudLoaded, saveLocalBackup, loadLocalBackup, cloudExtraData]
@@ -4023,12 +4039,14 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       } finally { checking = false; }
     };
     const interval = window.setInterval(() => { void checkVersion().catch(() => {}); }, 60000);
+    window.addEventListener("online",reloadFromCloud);
     window.addEventListener("focus", reloadFromCloud);
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       disposed = true;
       window.clearInterval(interval);
+      window.removeEventListener("online",reloadFromCloud);
       window.removeEventListener("focus", reloadFromCloud);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -4056,8 +4074,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     const timer = window.setTimeout(() => {
       void saveCloud(userId, items, settings, feedbackEntries);
     }, 450);
-
-    return () => window.clearTimeout(timer);
+    const retry=()=>{
+      if(cloudDirtyRef.current&&!savePendingCountRef.current&&activeAuthUserRef.current===userId)
+        void saveCloud(userId,items,settings,feedbackEntries);
+    };
+    window.addEventListener("online",retry);
+    return () => {window.clearTimeout(timer);window.removeEventListener("online",retry)};
   }, [items, settings, feedbackEntries, userId, cloudLoaded, loadedUserId, saveCloud]);
 
   /* ================= ACTIONS ================= */
@@ -4425,7 +4447,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         };
       });
 
-      const newAuto = uniqTags([...(s.tags ?? [])]);
+      const newAuto = displayTags(s.tags ?? []);
       setAutoTags(newAuto);
       if (!keepManual) setManualTags([]);
 
@@ -4459,10 +4481,16 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     ]
   );
 
+  const closeMatches=useMemo(()=>{
+    const q=normTitle(form.title||"");
+    if(view!=="add"||q.length<3||q.length>100)return [];
+    return items.filter(i=>i.type===form.type && Math.abs(i.title.length-q.length)<8)
+      .filter(i=>similarityScore(q,i.title)>=0.83).slice(0,3);
+  },[items,form.title,form.type,view]);
   /* ================= AUTO AUTOFILL ================= */
 
   useEffect(() => {
-    if (!autoAutofill||form.bookKey||form.tmdbId||form.anilistId||form.igdbId) return;
+    if (view!=="add"||!autoAutofill||form.bookKey||form.tmdbId||form.anilistId||form.igdbId) return;
     const title = (form.title || "").trim();
     const type = form.type as MediaType;
 
@@ -4475,6 +4503,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     }
 
     let cancelled = false;
+    const controller=new AbortController();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]);
     const key = `${type}:${title.toLowerCase()}`;
     lastAutofillKey.current = key;
 
@@ -4489,7 +4519,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           if (cancelled || lastAutofillKey.current !== key) return;
           const q = title;
           const scored = list
-            .map((x) => ({ x, score: similarityScore(q, x.title) }))
+            .map((x) => ({ x, score: Math.max(...[x.title,...(x.aliases||[])].map(t=>similarityScore(q,t))) }))
             .sort((a, b) => b.score - a.score);
 
           const top = scored.map((sug) => sug.x).slice(0, 7);
@@ -4507,12 +4537,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           setGhostTitle(isCompletion ? best!.title : "");
 
           setAutofillStatus(
-            best ? `Suggestions ready (${Math.round(bestScore * 100)}% match).` : "No match found."
+            best ? "Choose a match or keep your title." : "No match found."
           );
         };
 
         if(type==="book"){
-          const res=await fetch("https://openlibrary.org/search.json?limit=12&fields=key,title,author_name,cover_i,first_publish_year,number_of_pages_median,subject&title="+encodeURIComponent(title));
+          const res=await fetch("https://openlibrary.org/search.json?limit=12&fields=key,title,author_name,cover_i,first_publish_year,number_of_pages_median,subject&title="+encodeURIComponent(title),{signal});
           if(!res.ok)throw Error("Book search unavailable");
           const data=await res.json();
           await pushSuggestions(data.docs.map((b:{key:string;title:string;author_name?:string[];first_publish_year?:number;cover_i?:number;subject?:string[];number_of_pages_median?:number})=>({
@@ -4522,7 +4552,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         }
         if (type === "movie" || type === "tv") {
           const tmdbType: "movie" | "tv" = type;
-          const s = await tmdbSearch(title, tmdbType);
+          const s = await tmdbSearch(title, tmdbType,signal);
           const results = (s?.results ?? []).slice(0, 25);
 
           if (cancelled) return;
@@ -4544,7 +4574,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
             return {
               key: `tmdb:${tmdbType}:${r.id}`,releaseDate:r.first_air_date||r.release_date,
               provider: "tmdb",
-              title: t,
+              title: t,aliases:[r.original_title||r.original_name||""],
               subtitle:
                 tmdbType === "movie"
                   ? r.release_date
@@ -4566,10 +4596,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         if (type === "game") {
           const res = await fetch(
             `/api/igdb/search?q=${encodeURIComponent(title)}&limit=7`,
-            { method: "GET" }
+            { signal,method: "GET" }
           );
           const json = (await res.json()) as IgdbSearchResponse;
 
+          if(cancelled)return;
           if (!res.ok) {
             setAutofillStatus(`IGDB error: ${json.error || "Search failed"}`);
             setSuggestions([]);
@@ -4606,11 +4637,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           const res = await fetch(
             `/api/anilist/search?q=${encodeURIComponent(title)}&limit=7&type=${anilistType}`,
             {
-              method: "GET",
+              signal,method: "GET",
             }
           );
           const json = (await res.json()) as AnilistSearchResponse;
 
+          if(cancelled)return;
           if (!res.ok) {
             setAutofillStatus(`AniList error: ${json.error || "Search failed"}`);
             setSuggestions([]);
@@ -4632,7 +4664,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           const list: Suggestion[] = results.map((r) => ({
             key: `anilist:${anilistType}:${r.id}`,releaseDate:r.date,
             provider: "anilist",
-            title: r.title,
+            title: r.title,aliases:r.aliases,
             posterUrl: r.coverUrl,
             tags: r.genres,
             anilistId: r.id,
@@ -4647,15 +4679,15 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       } catch (e: unknown) {
           if (cancelled) return;
         const msg = e instanceof Error ? e.message : "Unknown error";
-        setAutofillStatus(`Auto-fill error: ${msg}`);
+        setAutofillStatus("Search unavailable. Enter a title manually or retry.");
       }
     }, 450);
 
     return () => {
-      cancelled = true;
+      cancelled = true;controller.abort();
       if (autofillTimer.current) window.clearTimeout(autofillTimer.current);
     };
-  }, [form.title, form.type, autoAutofill,form.bookKey,form.tmdbId,form.anilistId,form.igdbId]);
+  }, [view, form.title, form.type, autoAutofill,form.bookKey,form.tmdbId,form.anilistId,form.igdbId]);
 
   const selectSuggestion = useCallback(
     async (s: Suggestion) => {
@@ -4800,7 +4832,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       title: card.title,releaseDate:card.date,
       type: card.type,
       status: "planned",
-      tags: card.tags ?? [],
+      tags: displayTags(card.tags ?? []),
       createdAt: now,
       updatedAt: now,
       posterUrl: card.posterUrl,
@@ -5044,8 +5076,11 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   useEffect(() => {
     if (!activityVisible) return;
     void loadFriendActivity();
-    return () => activityRequest.current?.abort();
-  }, [activityVisible, loadFriendActivity]);
+    const refresh=()=>{if(!document.hidden && userId && navigator.onLine)void Promise.all([loadFriends(userId),loadIncomingFriendRequests(userId),loadOutgoingFriendRequests(userId)]).catch(()=>setFriendActivityStatus("Refresh failed. Retry."))};
+    const timer=setInterval(refresh,60000);
+    document.addEventListener("visibilitychange",refresh);
+    return () => {clearInterval(timer);document.removeEventListener("visibilitychange",refresh);activityRequest.current?.abort()};
+  }, [activityVisible, loadFriendActivity,userId,loadFriends,loadIncomingFriendRequests,loadOutgoingFriendRequests]);
 
   const activityFeed = useMemo(() => {
     const selfName = settings.displayName?.trim() || settings.usernameTag?.trim() || "You";
@@ -5192,7 +5227,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const friendProfileFilteredItems = useMemo(() => {
     if (!selectedFriendProfile) return [];
 
-    let out = selectedFriendProfile.items.slice();
+    let out = selectedFriendProfile.items.filter(i=>friendFormat==="all"||i.type===friendFormat);
 
     if (friendProfileView !== "all")
       out = out.filter((item) => item.status === friendProfileView);
@@ -5209,8 +5244,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       );
     }
 
-    return sortMediaItems(out, friendProfileSortMode);
-  }, [selectedFriendProfile, friendProfileView, friendProfileQuery, friendProfileSortMode]);
+    return sortMediaItems(out, !profilePrivacyFromSettings(selectedFriendProfile.settings).showRatings && friendProfileSortMode.startsWith("rating")?"newest":friendProfileSortMode);
+  }, [selectedFriendProfile, friendProfileView, friendProfileQuery, friendProfileSortMode,friendFormat]);
 
   const friendProfileByStatus = useMemo(() => {
     const map: Record<Status, MediaItem[]> = {
@@ -5406,7 +5441,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     const tagSet = new Set<string>();
     for (const item of items) {
       for (const tag of item.tags ?? []) {
-        const clean = String(tag || "").trim();
+        const clean = cleanSubject(String(tag || ""));
         if (clean) tagSet.add(clean);
       }
     }
@@ -5435,7 +5470,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       const selectedTag = tagFilter.toLowerCase();
       out = out.filter((i) =>
         (i.tags ?? []).some(
-          (tag) => String(tag || "").toLowerCase() === selectedTag
+          (tag) => cleanSubject(String(tag || "")).toLowerCase() === selectedTag
         )
       );
     }
@@ -5533,7 +5568,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const timing=useRuntimeStats(statsSource);
   const completedPoints=useMemo(()=>statsSource.filter(i=>i.status==="completed"&&!excludeTypes.has(i.type)).map(i=>{
     const info=timing.report.get(i.id);
-    return {title:i.title,date:statsDate(i),type:TYPE_LABEL[i.type],rating:i.rating,tags:uniqTags(i.tags||[]),minutes:info?.minutes||0,missing:info?.missing,estimated:info?.estimated,favorite:i.favorite};
+    return {title:i.title,date:statsDate(i),type:TYPE_LABEL[i.type],rating:i.rating,tags:displayTags(i.tags||[]),minutes:info?.minutes||0,missing:info?.missing,estimated:info?.estimated,favorite:i.favorite};
   }),[statsSource,excludeTypes,timing.report]);
   const periodPoints=useMemo(()=>period==="all"?completedPoints:completedPoints.filter(i=>i.date.startsWith(period)),[completedPoints,period]);
   const totalRuntimeMinutesCompleted = periodPoints.reduce((sum,i)=>sum+i.minutes,0);
@@ -5554,7 +5589,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       if (i.status !== "completed") continue;
       if (excludeTypes.has(i.type)) continue;
 
-      for (const t of uniqTags(i.tags ?? [])) {
+      for (const t of displayTags(i.tags ?? [])) {
         const k = String(t || "").trim();
         if (!k) continue;
         map.set(k, (map.get(k) ?? 0) + 1);
@@ -5704,7 +5739,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         if (d < start) continue;
         if (end && d > end) continue;
 
-        for (const t of uniqTags(i.tags ?? [])) {
+        for (const t of displayTags(i.tags ?? [])) {
           const k = String(t || "").trim();
           if (!k) continue;
           map.set(k, (map.get(k) ?? 0) + 1);
@@ -5782,7 +5817,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   const isWideBoard = view === "all" && boardView;
 
-  const libraryStyle = initialPoster?"poster":settings.libraryStyle ?? DEFAULT_SETTINGS.libraryStyle;
+  const libraryStyle = initialPoster || settings.libraryStyle==="poster" ? "poster" : "detailed";
   const posterSize = settings.posterSize ?? DEFAULT_SETTINGS.posterSize;
   const surfaceStyle: StackSurfaceStyle = "glass";
   const cornerStyle = settings.cornerStyle ?? DEFAULT_SETTINGS.cornerStyle;
@@ -5814,9 +5849,41 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     if(!userId||!cloudLoaded||loadedUserId!==userId){warm(null);return}
     if(view==="discover"){warm(userId);return}
     if(warmUser===userId||(navigator as Navigator & {connection?:{saveData?:boolean}}).connection?.saveData)return;
-    const timer=setTimeout(()=>warm(userId),1200);
+    const timer=setTimeout(()=>{if(!document.hidden){warm(userId);void import("./CatalogShelf").catch(()=>{})}},1200);
     return ()=>clearTimeout(timer);
   },[view,userId,loadedUserId,cloudLoaded,warmUser]);
+  const profilePicks=useMemo(()=>view==="friends"?items.filter(i=>i.favorite&&!i.isPrivate&&!!(i.posterOverrideUrl||i.posterUrl)).slice(0,6):[],[view,items]);
+  const positions=useRef(new Map<string,number>());
+  const [updateReady,setUpdateReady]=useState(false);
+  const touchedDraft=useRef(false);
+  useEffect(()=>{
+    const touch=(e:Event)=>{
+      const target=e.target;
+      if(target instanceof HTMLElement && !target.closest(".library-tools, .catalog-page, [aria-label='Filters']")) touchedDraft.current=true;
+    };
+    document.addEventListener("input",touch,true);
+    document.addEventListener("change",touch,true);
+    return ()=>{document.removeEventListener("input",touch,true);document.removeEventListener("change",touch,true)};
+  },[]);
+  useEffect(()=>{
+    const check=(event:Event)=>{
+      if(!(event instanceof CustomEvent) || !event.detail)return;
+      if(document.hidden||!navigator.onLine||!userId||loadedUserId!==userId||!cloudLoaded||confirmedUserIdRef.current!==userId)return;
+      if(!["all","completed","planned","in_progress","dropped","stats"].includes(view) ||
+        touchedDraft.current || form.title?.trim() || feedbackText.trim() || document.querySelector("dialog[open],input:focus,textarea:focus,select:focus") ||
+        pendingStackBackup || undoState || editUndo || pendingEdit.current || adding || applying ||
+        savePendingCountRef.current || cloudDirtyRef.current ||
+        persistenceFingerprint(items,settings,feedbackEntries)!==lastPersistedFingerprintRef.current){
+        setUpdateReady(true);return;
+      }
+      const url=new URL(location.href);
+      url.searchParams.set("_stack_refresh",String(Date.now()));
+      try{sessionStorage.setItem("stack-last-update",(event as CustomEvent<string>).detail)}catch{return}
+      location.replace(url.toString());
+    };
+    window.addEventListener("stack-update",check);
+    return ()=>window.removeEventListener("stack-update",check);
+  });
   function navigateTab(event: React.MouseEvent<HTMLDivElement>) {
     if (!userId || !cloudLoaded || loadedUserId !== userId ||
         confirmedUserIdRef.current !== userId || event.defaultPrevented ||
@@ -5826,9 +5893,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       ? event.target.closest<HTMLAnchorElement>(".ui-nav a, .ui-status a, .ui-dock a, a.ui-brand, .pref-menu a") : null;
     if (!link || link.origin !== location.origin || !routes[link.pathname] ||
         link.search || link.hash || link.target || link.hasAttribute("download")) return;
+    positions.current.set(location.pathname,window.scrollY);
+    if(link.pathname==="/settings")setSettingsTab("menu");
+    if(link.pathname==="/friends"&&view!=="friends")setSelectedFriendProfileId(null);
     if (link.pathname !== location.pathname) window.history.pushState(null, "", link.pathname);
     event.preventDefault();
-    window.scrollTo(0, 0);
+    requestAnimationFrame(()=>{if(location.pathname===link.pathname)window.scrollTo(0,positions.current.get(link.pathname)??0)});
   }
 
   const retrySync = userId && syncFailed && !accountDataReady ? (
@@ -5954,6 +6024,37 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       >
         <style>{`.overview-cards>*{min-width:0;overflow-wrap:anywhere}
 @media(max-width:639px){.overview-cards>*{padding:12px!important}.overview-cards .text-2xl{font-size:20px}}
+.stack-bg{--control-radius:12px;--panel-radius:18px}
+.stack-corners-square{--control-radius:0px;--panel-radius:0px}
+.stack-bg :is(button,input:not([type=radio],[type=checkbox],[type=range]),textarea,select,summary,.ui-nav a,.ui-status a):not(.rounded-full){border-radius:var(--control-radius)}
+.stack-bg :is(.stack-surface,.stack-dialog-panel,.stack-poster-card,.catalog-page article,.overview-cards>div){border-radius:var(--panel-radius)}
+.stack-bg .stack-dialog[open] .stack-dialog-panel{background:#0c1519!important;color:#f5f9fa;overflow:hidden;max-height:100%}
+.stack-bg dialog.stack-dialog::backdrop{background:rgba(2,6,12,.8)!important}
+.stack-bg .stack-dialog .stack-formats{display:flex;flex-wrap:wrap;gap:6px}
+.stack-formats button{padding:0 10px;font-size:14px}
+.stack-bg .stack-dialog :is(input,select){background-color:#141f25;color:white;border:1px solid #465660}
+.stack-bg .stack-dialog .text-neutral-500{color:#b4c2ca}
+.stack-bg .ui-friends .stack-surface,.stack-bg .ui-friends .p-5,.stack-bg .ui-friends .p-6{padding:14px}
+.ui-stack .ui-friends :is(.space-y-5,.space-y-6)>*+*{margin-top:12px}
+.ui-stack .ui-friends .text-3xl{font-size:22px;line-height:1.25}
+.ui-stack .ui-friends :is(.gap-5,.gap-6){gap:12px}
+.ui-stack .ui-friends .stack-surface,.ui-stack .catalog-page .stack-surface{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.ui-stack :is(.catalog-page article,.series-card,.ui-event,.stack-poster-card){content-visibility:auto;contain-intrinsic-size:auto 350px}
+.ui-stack .ui-event{contain-intrinsic-size:auto 82px}
+.ui-stack .pref-menu :is(button,a){min-height:48px;padding:12px 6px}
+.ui-stack .pref-menu{max-width:900px}
+@media(min-width:800px){.pref-menu{display:grid;grid-template-columns:1fr 1fr;column-gap:24px}}
+@media(max-width:639px){
+ .stack-bg .stack-surface,.stack-bg .ui-dock{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+ .stack-bg .ui-dock{background:var(--depth)}
+ .stack-bg .stack-dialog .stack-formats button{flex:1 1 28%;font-size:13px;padding:0 4px}
+ .stack-bg .stack-dialog .stack-formats button:first-child{flex-basis:100%}
+ html[data-typing="1"] .stack-bg .ui-dock{visibility:hidden;pointer-events:none}
+ html[data-typing="1"] :is(input,textarea){scroll-margin-block:76px}
+ .ui-stack .ui-friends .p-4{padding:10px}
+}
+@media(prefers-reduced-motion:no-preference){[data-still=false] .insights{animation:stack-in .16s ease-out}}
+@media(min-width:640px){.ui-stack .profile-links{display:none}}
 .ui-stack [hidden]{display:none!important}
 .ui-stack .library-tools{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}
 .ui-stack .library-tools>*{min-width:0;width:auto;min-height:44px;background:var(--depth);border:1px solid var(--edge);padding:0 12px;border-radius:var(--curve);color:var(--ink)}
@@ -5965,7 +6066,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 .ui-stack .ui-options button{min-height:44px;border-radius:18px}
 .ui-stack .ui-options button[aria-pressed=true]{border-color:var(--tint);background:var(--wash);color:var(--ink);box-shadow:inset 0 0 0 1px var(--tint)}
 @media(max-width:639px){.ui-stack .ui-nav{display:none}.library-tools input{grid-column:1/-1}.ui-stack .library-tools{grid-template-columns:1fr 1fr}.ui-status svg{display:none}.ui-stack .ui-options button{padding-inline:7px}.ui-stack .ui-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(min-width:1100px){.stack-bg .ui-stack{padding-left:190px;max-width:1620px}.ui-stack .ui-nav{position:fixed;left:14px;top:50%;transform:translateY(-50%);width:154px;flex-direction:column;align-items:stretch;padding:10px;gap:6px;border:1px solid var(--edge);border-radius:20px;background:var(--depth);z-index:35}.ui-stack .ui-nav a{justify-content:flex-start;min-height:46px;padding:0 14px}}
 @keyframes stack-in{from{opacity:.65;scale:.975}to{opacity:1;scale:1}}
 @keyframes stack-count{from{color:var(--tint);scale:1.08}to{scale:1}}
 @keyframes stack-placeholder{50%{opacity:.5}}
@@ -5980,6 +6080,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
         .stack-formats button[aria-pressed=true]{background:#6ee7b7!important;color:#052e24!important;border-color:#a7f3d0!important;font-weight:700}
         .stack-formats button[aria-pressed=true]::before{content:"✓ ";font-weight:900}
         button:not(:disabled){cursor:pointer;transition:background-color .15s,opacity .15s}button:not(:disabled):active{opacity:.62}button:disabled{opacity:.6}`}</style>
+        {updateReady&&<div role="status" className="fixed inset-x-4 bottom-24 z-50 mx-auto w-fit bg-neutral-950 rounded-xl px-4 py-3">Update ready · Finish edits and reopen Stack. <button className="p-2" onClick={()=>setUpdateReady(false)}>Dismiss</button></div>}
         {notice&&<div className="fixed z-[9999] top-[calc(env(safe-area-inset-top)+16px)] left-1/2 -translate-x-1/2 rounded-xl border border-white/30 font-semibold shadow-xl px-4 py-3 w-max max-w-[90vw] pointer-events-none" style={{background:/failed|retry|choose a date|not saved|could not/i.test(notice)?"#991b1b":"#047857",color:"white"}} role="status">{notice}</div>}
         {report&&!showingVerifiedSessionCache&&<button className="fixed z-[100] top-[calc(env(safe-area-inset-top)+16px)] inset-x-6 mx-auto rounded-xl bg-emerald-900 text-white p-3" onClick={openReport}>Resolved · {report.message.slice(0,60)} · View feedback</button>}
         {showingVerifiedSessionCache ? (
@@ -6288,7 +6389,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                 </div>
 
-                {statsSection!=="Annual recap"&&statsSection!=="Highlights"&&<div className="grid grid-cols-2 gap-3 w-full sm:w-80">
+                {statsSection!=="Annual recap"&&<div className="grid grid-cols-2 gap-3 w-full sm:w-80">
                   <Select label="Year" value={selectedYear} onChange={setStatsMonth}
                     options={[{value:"all",label:"All years"},...statsPeriods.years.map(value=>({value,label:value}))]} />
                   <Select label="Month" value={period} onChange={setStatsMonth}
@@ -6297,7 +6398,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       .map(value=>({value,label:value}))]} />
                 </div>}
               </div>
-<div className="ui-options flex flex-wrap">{["Overview","Annual recap","Highlights","Breakdown"].map(n=><button type="button" key={n} aria-pressed={statsSection===n} onClick={()=>setStatsSection(n)}>{n}</button>)}</div>
+<div className="ui-options flex flex-wrap">{["Overview","Annual recap","Insights"].map(n=><button type="button" key={n} aria-pressed={statsSection===n} onClick={()=>setStatsSection(n)}>{n}</button>)}</div>
 
                   <details className="rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
                     <summary className="cursor-pointer select-none text-xs text-neutral-300">
@@ -6361,7 +6462,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   {!timing.busy&&timing.failed>0&&<button onClick={timing.retry} className="text-sm rounded-xl p-3 border border-white/15">{timing.failed} runtime lookups failed. Retry</button>}
   <LibraryCharts annual={statsSection==="Annual recap"} key={statsSection+period} period={statsSection==="Annual recap"?"all":period} points={completedPoints} filtered={periodPoints}/>
 </>}
-{statsSection==="Highlights"&&              <div>
+{statsSection==="Insights"&& <div className="insights space-y-4">
                 <Panel
                   title="Highlights"
                   right={<span className="text-xs text-neutral-500">All-time activity</span>}
@@ -6409,11 +6510,9 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </Panel>
 
 
-              </div>}
-
-{statsSection==="Breakdown"&&<>              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <Panel
-                  title="Status breakdown"
+                  title={period==="all"?"Status breakdown":"Status · "+period}
                   right={<span className="text-xs text-neutral-500">{statsItems.length} total</span>}
                 >
                   <div className="space-y-2 text-sm">
@@ -6564,7 +6663,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     )}
                   </div>
                 </details>
-              </Panel></>}
+              </Panel></div>}
             </div>
           ) : null}
 
@@ -6607,7 +6706,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         value={form.title || ""}
                         onChange={(e) => {
                           const v = e.target.value;
-                          selection.current++;setApplying(false);setSuggestions([]);setForm({ ...form, title:v,runtime:undefined,releaseDate:undefined,bookKey:undefined,tmdbId:undefined,tmdbType:undefined,igdbId:undefined,anilistId:undefined });
+                          selection.current++;setApplying(false);setSuggestions([]);setGhostTitle("");setAutoTags([]);setForm({ ...form, title:v,posterUrl:undefined,runtime:undefined,releaseDate:undefined,bookKey:undefined,tmdbId:undefined,tmdbType:undefined,igdbId:undefined,anilistId:undefined });
                           setShowSuggest(true);
                         }}
                         onFocus={() => setShowSuggest(true)}
@@ -6660,6 +6759,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         className="w-full rounded-xl bg-neutral-950 border border-neutral-800 px-3 py-2 text-base sm:text-sm outline-none focus:border-neutral-500"
                       />
 
+                      {closeMatches.length>0&&<div className="text-xs mt-2 text-emerald-200" role="status">In your library · {closeMatches.map(i=>i.title+" ("+i.status.replace("_"," ")+")").join(", ")}</div>}
                       {showSuggest && suggestions.length ? (
                         <div className="absolute z-30 mt-2 w-full rounded-2xl border border-neutral-800 bg-neutral-950 shadow-xl overflow-hidden">
                           <div className="px-3 py-2 text-[11px] text-neutral-500 border-b border-neutral-800">
@@ -6974,13 +7074,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       {adding?"Checking date…":applying?"Loading details…":"Add to Stack"}
                     </button>
 
-                    <div className="flex gap-3 flex-wrap">
-                      <Toggle
-                        label="Auto-fill as you type"
-                        checked={autoAutofill}
-                        onChange={setAutoAutofill}
-                      />
-                    </div>
                   </div>
                 </form>
 
@@ -7052,6 +7145,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
             <div className="ui-friends space-y-5 max-w-6xl mx-auto">
               {!selectedFriendProfile&&<section className="stack-surface rounded-3xl p-5 space-y-2">
                 <h2 className="text-xl font-semibold break-words">{settings.displayName?.trim()||settings.usernameTag||"Your profile"}</h2>
+                {!!profilePicks.length&&<div className="flex gap-2 overflow-x-auto py-2" aria-label="Favorite titles">{profilePicks.map(i=>
+                  <button key={i.id} className="shrink-0 overflow-hidden w-20 sm:w-24 aspect-[2/3]" onClick={()=>{clearStackFilters();setQuery(i.title);window.history.pushState(null,"","/");window.scrollTo(0,0)}}>
+                    <Image unoptimized width={192} height={288} className="w-full h-full object-cover" src={i.posterOverrideUrl||i.posterUrl||""} alt={i.title} loading="lazy" decoding="async"/>
+                  </button>)}</div>}
                 {settings.profileBio&&<p className="text-sm break-words">{settings.profileBio}</p>}
                 <div className="ui-options">
                   <button onClick={()=>{clearStackFilters();setFavoriteOnly(true);window.history.pushState(null,"","/");window.scrollTo(0,0)}}>Favorites</button>
@@ -7346,7 +7443,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                           <Select
                             label="Sort"
-                            value={friendProfileSortMode}
+                            value={friendProfileSortMode.startsWith("rating")&&!profilePrivacyFromSettings(selectedFriendProfile.settings).showRatings?"newest":friendProfileSortMode}
                             onChange={(v) =>
                               setFriendProfileSortMode(v as SortMode)
                             }
@@ -7367,19 +7464,18 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                                 value: "favorites",
                                 label: "Favorites first",
                               },
-                            ]}
+                            ].filter(option=>!option.value.startsWith("rating")||profilePrivacyFromSettings(selectedFriendProfile.settings).showRatings)}
                           />
 
-                          <Toggle
-                            label="Board"
-                            checked={friendProfileBoardView}
-                            onChange={setFriendProfileBoardView}
-                          />
+                          <Select label="Format" value={friendFormat} onChange={setFriendFormat} options={[{value:"all",label:"All formats"},...Object.entries(TYPE_LABEL).map(([value,label])=>({value,label}))]} />
+                          <Select label="View" value={friendLayout} onChange={setFriendLayout} options={[{value:"poster",label:"Posters"},{value:"list",label:"List"},{value:"board",label:"Board"}]}/>
                         </div>
                       </Panel>
 
                       {friendProfileFilteredItems.length ? (
-                        friendProfileBoardView && friendProfileView === "all" ? (
+                        friendLayout==="poster" ? <div className="stack-poster-grid">{friendProfileFilteredItems.map(item=>
+                          <FriendReadOnlyCard key={item.id} poster item={item} ratingFormat={settings.ratingFormat??"ten"} privacy={profilePrivacyFromSettings(selectedFriendProfile.settings)}/>)}</div> :
+                        friendLayout==="board" ? (
                           <FriendReadOnlyBoardView
                             items={friendProfileFilteredItems}
                             ratingFormat={settings.ratingFormat ?? "ten"}
@@ -8186,12 +8282,13 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           ) : null}
 
           {/* DISCOVER PAGE */}
-          {(view==="discover" || warmUser===userId && !!userId) && <div hidden={view!=="discover"} className="space-y-4 max-w-5xl mx-auto">
+          {(view==="discover" || warmUser===userId && !!userId) && <div hidden={view!=="discover"} className="catalog-page space-y-4 max-w-5xl mx-auto">
             <div className="ui-options flex flex-wrap">{["For you","Browse","Series","Releases"].map(n=>
               <button type="button" key={n} aria-pressed={section===n} onClick={()=>{if(n==="For you"&&section===n)rotate(v=>v+1);setSection(n)}}>{n}</button>)}</div>
             <div hidden={section!=="For you"}><Discovery key={userId+":picks"} items={items} mode="For you" add={addDiscoverItem} round={round}/></div>
-            {view==="discover"&&section==="Series"&&<CatalogShelf items={items} add={addDiscoverItem} upcoming={false}/>}
-            {view==="discover"&&(section==="Browse"||section==="Releases")&&<Discovery key={userId+":"+section} items={items} mode={section} add={addDiscoverItem} round={round}/>}
+            {["Browse","Series","Releases"].map(tab=>visited.includes(tab)||section===tab?<div key={userId+":"+tab} hidden={section!==tab}>
+              {tab==="Series"?<CatalogShelf items={items} add={addDiscoverItem} upcoming={false}/>:<Discovery items={items} mode={tab} add={addDiscoverItem} round={round}/>}
+            </div>:null)}
           </div>}
 
           {/* FEEDBACK PAGE */}
@@ -8362,7 +8459,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                   ["admin","Owner","Member management"]
                 ] as const).map(([id,label,detail])=>id==="admin"&&!isAdminUser?null:
                   <button key={id} onClick={()=>setSettingsTab(id)}><span>{label}<small>{detail}</small></span><span aria-hidden>›</span></button>)}
-                  <Link href="/feedback">Help & feedback <span>›</span></Link>
               </div>:<button className="min-h-11 text-sm" onClick={()=>setSettingsTab("menu")}>‹ All settings</button>}
               {settingsTab === "profile" ? (
                 <div className="space-y-4">
@@ -8480,7 +8576,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                           options={[
                             { value: "detailed", label: "Detailed list" },
                             { value: "poster", label: "Poster grid" },
-                            { value: "classic", label: "Classic compact list" },
                           ]}
                         />
                         <Select
@@ -8809,8 +8904,8 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         updateSettings({libraryStyle:style as StackLibraryStyle});
                       }
                     }}>
-                    <option value="poster">Posters</option><option value="classic">List</option>
-                    <option value="detailed">Detailed</option>{view==="all"&&<option value="board">Board</option>}
+                    <option value="poster">Posters</option>
+                    <option value="detailed">List</option>{view==="all"&&<option value="board">Board</option>}
                   </select>
                 </div>
                 {(activeFilters>0||query)&&<button className="text-sm justify-self-start min-h-11" onClick={clearStackFilters}>Clear filters</button>}
@@ -8936,7 +9031,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
               </div>
 
               <div className="stack-dialog-body space-y-3 p-4">{formatButtons}
-<div className="flex flex-wrap gap-3 mt-3">{[{label:"Minimum rating",v:minScore,set:setMinScore},{label:"Maximum rating",v:maxScore,set:setMaxScore},{label:"Tracked year",v:yearFilter,set:setYearFilter}].map(f=><label key={f.label} className="text-xs">{f.label}<input className="block bg-neutral-900 rounded-lg px-3 py-2 mt-1 w-32" type="number" min={0} max={f.label==="Tracked year"?9999:10} step={f.label==="Tracked year"?1:0.1} value={f.v} onChange={e=>f.set(e.target.value)}/></label>)}</div>
+<div className="flex flex-wrap gap-3 mt-3">{[{label:"Minimum rating",v:minScore,set:setMinScore},{label:"Maximum rating",v:maxScore,set:setMaxScore},{label:"Tracked year",v:yearFilter,set:setYearFilter}].map(f=><label key={f.label} className="text-xs">{f.label}<input className="block bg-neutral-900 rounded-lg px-3 py-2 mt-1 w-32" type="number" inputMode={f.label==="Tracked year"?"numeric":"decimal"} min={0} max={f.label==="Tracked year"?9999:10} step={f.label==="Tracked year"?1:0.1} value={f.v} onChange={e=>f.set(e.target.value)}/></label>)}</div>
                 <Select
                   label="Sort"
                   value={sortMode}
@@ -9205,7 +9300,7 @@ function MediaPosterCard({
           ) : null}
 
           {displayPrefs.showTags && item.tags?.length ? (
-            <div className="text-[11px] text-neutral-500 line-clamp-1">{item.tags.join(" • ")}</div>
+            <div className="text-[11px] text-neutral-500 line-clamp-1">{displayTags(item.tags).join(" • ")}</div>
           ) : null}
 
           {displayPrefs.showNotes && item.notes ? (
@@ -9532,7 +9627,7 @@ export function MALRow({
           {(displayPrefs.showTags && item.tags?.length) || withFriends.length ? (
             <div className="space-y-1">
               {displayPrefs.showTags && item.tags?.length ? (
-                <div className="text-[11px] text-neutral-500 line-clamp-2">{item.tags.join(" • ")}</div>
+                <div className="text-[11px] text-neutral-500 line-clamp-2">{displayTags(item.tags).join(" • ")}</div>
               ) : null}
               {withFriends.length ? (
                 <div className="text-[11px] text-neutral-500 line-clamp-1">With: {withFriends.join(" • ")}</div>
@@ -9572,7 +9667,7 @@ export function MALRow({
               <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 items-center">
                 <span className="text-[11px] text-neutral-500">Hours</span>
                 <input
-                  type="number"
+                  type="number" inputMode="decimal"
                   min={0}
                   step="0.1"
                   value={typeof item.hoursPlayed === "number" ? item.hoursPlayed : ""}
@@ -9615,7 +9710,7 @@ export function MALRow({
                 <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 items-center">
                   <span className="text-[11px] text-neutral-500">Total</span>
                   <input
-                    type="number"
+                    type="number" inputMode="numeric"
                     min={0}
                     value={
                       item.type === "movie"
@@ -9826,7 +9921,7 @@ export function MALRow({
                 ) : null}
 
                 {displayPrefs.showTags && item.tags?.length ? (
-                  <div className="text-[11px] text-neutral-500 mt-1 truncate">{item.tags.join(" • ")}</div>
+                  <div className="text-[11px] text-neutral-500 mt-1 truncate">{displayTags(item.tags).join(" • ")}</div>
                 ) : null}
 
                 {withFriends.length ? (
@@ -9942,7 +10037,7 @@ export function MALRow({
                 <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
                   <span className="text-[11px] text-neutral-500">Hours</span>
                   <input
-                    type="number"
+                    type="number" inputMode="decimal"
                     min={0}
                     step="0.1"
                     value={typeof item.hoursPlayed === "number" ? item.hoursPlayed : ""}
@@ -9986,7 +10081,7 @@ export function MALRow({
                 <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
                   <span className="text-[11px] text-neutral-500">Total</span>
                   <input
-                    type="number"
+                    type="number" inputMode="numeric"
                     min={0}
                     value={
                       item.type === "movie"
@@ -10339,7 +10434,7 @@ function MediaItemDetailModal({
     typeof item.rating === "number" ? String(item.rating) : ""
   );
   const [draftNotes, setDraftNotes] = React.useState(item.notes ?? "");
-  const [draftTags, setDraftTags] = React.useState((item.tags ?? []).join(", "));
+  const [draftTags, setDraftTags] = React.useState(displayTags(item.tags ?? []).join(", "));
   const [draftPosterOverride, setDraftPosterOverride] = React.useState(
     item.posterOverrideUrl ?? ""
   );
@@ -10376,7 +10471,7 @@ function MediaItemDetailModal({
     setDraftDate(finishDateInputValue(item.dateFinished));
     setDraftRating(typeof item.rating === "number" ? String(item.rating) : "");
     setDraftNotes(item.notes ?? "");
-    setDraftTags((item.tags ?? []).join(", "));
+    setDraftTags(displayTags(item.tags ?? []).join(", "));
     setDraftPosterOverride(item.posterOverrideUrl ?? "");
     setDraftRewatchCount(String(Math.max(0, Number(item.rewatchCount ?? 0) || 0)));
     setDraftProgressCur(typeof latestCur === "number" ? String(latestCur) : "");
@@ -10421,7 +10516,7 @@ function MediaItemDetailModal({
     const cleanDate = draftDate.trim();
     const cleanNotes = draftNotes.trim();
     const cleanPosterOverride = draftPosterOverride.trim();
-    const nextTags = uniqTags(
+    const nextTags = draftTags===displayTags(item.tags??[]).join(", ") ? item.tags : uniqTags(
       draftTags
         .split(",")
         .map((tag) => tag.trim())
@@ -10642,7 +10737,7 @@ function MediaItemDetailModal({
                   <label className="block">
                     <div className="text-xs text-neutral-500 mb-1">{terms(item.type).again} count</div>
                     <input
-                      type="number"
+                      type="number" inputMode="numeric"
                       min={0}
                       step={1}
                       value={draftRewatchCount}
@@ -10655,7 +10750,7 @@ function MediaItemDetailModal({
                     <label className="block sm:col-span-2">
                       <div className="text-xs text-neutral-500 mb-1">Hours played</div>
                       <input
-                        type="number"
+                        type="number" inputMode="decimal"
                         min={0}
                         step="0.1"
                         value={draftHoursPlayed}
@@ -10682,7 +10777,7 @@ function MediaItemDetailModal({
                       <label className="block">
                         <div className="text-xs text-neutral-500 mb-1">Progress</div>
                         <input
-                          type="number"
+                          type="number" inputMode="numeric"
                           min={0}
                           value={draftStatus === "completed" && Number(draftProgressTotal) > 0
                             ? String(Math.max(Number(draftProgressCur) || 0, Number(draftProgressTotal)))
@@ -10696,7 +10791,7 @@ function MediaItemDetailModal({
                       <label className="block">
                         <div className="text-xs text-neutral-500 mb-1">Total</div>
                         <input
-                          type="number"
+                          type="number" inputMode="numeric"
                           min={0}
                           value={draftProgressTotal}
                           onChange={(e) => setDraftProgressTotal(e.target.value)}
@@ -10794,7 +10889,7 @@ function MediaItemDetailModal({
                     <div className="text-xs text-neutral-500 mb-2">Tags</div>
                     {item.tags?.length ? (
                       <div className="flex flex-wrap gap-2">
-                        {item.tags.map((tag) => (
+                        {displayTags(item.tags).map((tag) => (
                           <span
                             key={tag}
                             className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-xs text-neutral-200"
@@ -10935,11 +11030,12 @@ function FriendReadOnlyBoardView({
 }
 
 function FriendReadOnlyCard({
+  poster=false,
   item,
   ratingFormat,
   privacy = profilePrivacyFromSettings(),
 }: {
-  item: MediaItem;
+  poster?:boolean;item: MediaItem;
   ratingFormat: RatingFormat;
   privacy?: ProfilePrivacyOptions;
 }) {
@@ -10959,7 +11055,10 @@ function FriendReadOnlyCard({
         />
       ) : null}
 
-      <div className="rounded-2xl bg-neutral-950/74 border border-neutral-800 shadow-sm overflow-hidden">
+      {poster?<button className="stack-poster-card text-left overflow-hidden" onClick={()=>setShowDetail(true)}>
+        <span className="block w-full aspect-[2/3] bg-neutral-900">{displayPoster&&<Image unoptimized width={342} height={513} loading="lazy" decoding="async" src={displayPoster} alt="" className="w-full h-full object-cover"/>}</span>
+        <span className="p-3 break-words">{item.title}<small className="block text-neutral-400">{TYPE_LABEL[item.type]} · {item.status.replace("_"," ")}{privacy.showRatings&&item.rating!=null?" · "+formatRatingValue(item.rating,ratingFormat):""}</small></span>
+      </button>:(      <div className="rounded-2xl bg-neutral-950/74 border border-neutral-800 shadow-sm overflow-hidden">
         <div className="flex items-center justify-between gap-2 px-3 py-2 bg-neutral-950 border-b border-neutral-800">
           <div className="text-xs text-neutral-500 capitalize">{item.status.replace("_", " ")}</div>
           <div className="text-xs text-neutral-400">{TYPE_LABEL[item.type]}</div>
@@ -11010,7 +11109,7 @@ function FriendReadOnlyCard({
               </div>
             ) : null}
             {privacy.showTags && item.tags?.length ? (
-              <div className="text-[11px] text-neutral-500 mt-1 line-clamp-1">{item.tags.join(" • ")}</div>
+              <div className="text-[11px] text-neutral-500 mt-1 line-clamp-1">{displayTags(item.tags).join(" • ")}</div>
             ) : null}
             <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
               {item.favorite ? (
@@ -11020,6 +11119,7 @@ function FriendReadOnlyCard({
           </div>
         </div>
       </div>
+)}
     </>
   );
 }
@@ -11122,7 +11222,7 @@ function FriendReadOnlyRow({
             ) : null}
 
             {privacy.showTags && item.tags?.length ? (
-              <div className="text-[11px] text-neutral-500 mt-1 truncate">{item.tags.join(" • ")}</div>
+              <div className="text-[11px] text-neutral-500 mt-1 truncate">{displayTags(item.tags).join(" • ")}</div>
             ) : null}
 
             <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
@@ -11236,7 +11336,7 @@ function LibraryImportPanel({
             <label className="block">
               <div className="text-xs text-neutral-400 mb-1">Year for pasted month entries</div>
               <input
-                type="number"
+                type="number" inputMode="numeric"
                 min="1900"
                 max="2200"
                 value={defaultYear}
@@ -11795,7 +11895,7 @@ function OwnerAdminDashboard({
                               {TYPE_LABEL[item.type]} • {item.status.replace("_", " ")} • {formatRatingValue(item.rating, ratingFormat)}
                             </div>
                             {item.tags?.length ? (
-                              <div className="text-[11px] text-neutral-500 mt-1 line-clamp-1">{item.tags.join(" • ")}</div>
+                              <div className="text-[11px] text-neutral-500 mt-1 line-clamp-1">{displayTags(item.tags).join(" • ")}</div>
                             ) : null}
                             {item.notes ? (
                               <div className="text-xs text-neutral-400 mt-2 line-clamp-3 whitespace-pre-wrap">{item.notes}</div>
@@ -12118,9 +12218,9 @@ function TextNumberInput({
     <label className="block">
       <div className="text-xs text-neutral-400 mb-1">{label}</div>
       <input
-        value={value}
+        inputMode={pattern.source.includes(".")?"decimal":"numeric"} value={value}
         onChange={(e) => {
-          const v = e.target.value;
+          const v = e.target.value.replace(",",".");
           if (v === "" || pattern.test(v)) onChange(v);
         }}
         placeholder={placeholder}

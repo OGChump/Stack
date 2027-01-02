@@ -12,12 +12,15 @@ export function Lists({items,user,shared,friends}:{items:MediaItem[];user:string
  useEffect(()=>{
  let alive=true;
  async function read(){
+ const request=++seq;
  const {data,error}=await supabase.from("stack_lists").select("id,name,owner,stack_invites(member),stack_entries(id,title,kind,item_id,author,stack_checks(member))").eq("shared",shared).order("name");
- if(alive){if(error)status("Unable to load lists. Retry.");else {set(data??[]);status("")}}
+ if(alive&&request===seq){if(error)status("Unable to load lists. Retry.");else {set(data??[]);status("")}}
  }
- void read();const focus=()=>void read();window.addEventListener("focus",focus);
- return ()=>{alive=false;window.removeEventListener("focus",focus)};
- },[shared,tick]);
+ let seq=0;
+ const focus=()=>{if(!document.hidden)void read().catch(()=>{if(alive)status("Unable to load lists. Retry.")})};
+ focus();const timer=setInterval(focus,60000);window.addEventListener("focus",focus);document.addEventListener("visibilitychange",focus);window.addEventListener("online",focus);
+ return ()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",focus);window.removeEventListener("online",focus);window.removeEventListener("focus",focus)};
+ },[shared,tick,user]);
  async function run(action:PromiseLike<{error:{message:string}|null;data?:unknown}>,create=false){
  status("Saving…");const {error,data}=await action;
  if(error){status("Change failed. Refresh and try again.");return}

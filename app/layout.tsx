@@ -46,9 +46,10 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
-        <StackPwa />
+        <StackPwa build={process.env.VERCEL_GIT_COMMIT_SHA} />
         {children}
       </body>
     </html>
   );
 }
+
