@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 const Lists=dynamic(()=>import("./Lists").then(m=>m.Lists));
 import {day,type Result} from "@/lib/discovery";
-const Discovery=dynamic(()=>import("./Discovery"));
+const Discovery=dynamic(()=>import("./Discovery"),{loading:()=> <div className="grid grid-cols-2 sm:grid-cols-4 gap-4" role="status" aria-label="Loading Discover">{[1,2,3,4].map(i=><div key={i} className="rounded-xl aspect-[2/3] bg-white/10"/>)}</div>});
 const CatalogShelf=dynamic(()=>import("./CatalogShelf").then(m=>m.CatalogShelf));
 import { StackMark, StackNavigation } from "./StackNavigation";
 const LibraryCharts=dynamic(()=>import("./LibraryCharts").then(m=>m.LibraryCharts));
@@ -1848,7 +1848,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [syncFailed, setSyncFailed] = useState(false);
   const [listsOpen,showLists]=useState(false);
   useEffect(() => { showLists(false); setMobileFiltersOpen(false); }, [view]);
-  const [section,setSection]=useState("Browse"),[statsSection,setStatsSection]=useState("Overview");
+  const [section,setSection]=useState("For you"),[statsSection,setStatsSection]=useState("Overview");
   const [minScore,setMinScore]=useState(""),[maxScore,setMaxScore]=useState(""),[yearFilter,setYearFilter]=useState("");
   const [statsMonth, setStatsMonth] = useState<string>("all");
   const [items, setItems] = useState<MediaItem[]>([]);
@@ -1900,7 +1900,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     "all" | "suggestion" | "problem" | "new" | "reviewed" | "done"
   >("all");
   const [adminHideDone, setAdminHideDone] = useState(true);
-  const [settingsTab, setSettingsTab] = useState<"profile" | "appearance" | "privacy" | "behavior" | "import" | "admin">("profile");
+  const [settingsTab, setSettingsTab] = useState<"menu" | "motion" | "profile" | "appearance" | "privacy" | "behavior" | "import" | "admin">("menu");
   const [adminOverview, setAdminOverview] = useState<AdminOverviewResponse | null>(null);
   const [adminOverviewStatus, setAdminOverviewStatus] = useState("");
   const [adminMemberQuery, setAdminMemberQuery] = useState("");
@@ -2587,6 +2587,21 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const [autoTags, setAutoTags] = useState<string[]>([]);
   const [manualTags, setManualTags] = useState<string[]>([]);
 
+  const [editUndo,setEditUndo]=useState<{user:string;before:MediaItem;after:MediaItem}|null>(null);
+  const pendingEdit=useRef<{user:string;id:string;stamp:string}|null>(null);
+  const previousItems=useRef(items);
+  useEffect(()=>{
+    const request=pendingEdit.current;
+    const previous=previousItems.current;
+    previousItems.current=items;
+    if(!request)return;
+    pendingEdit.current=null;
+    if(!userId || userId!==request.user || userId!==loadedUserId || !cloudLoaded)return;
+    const before=previous.find(i=>i.id===request.id);
+    const after=items.find(i=>i.id===request.id);
+    if(before&&after&&after.updatedAt===request.stamp&&after!==before)setEditUndo({user:userId,before,after});
+  },[items,userId,loadedUserId,cloudLoaded]);
+  useEffect(()=>{if(editUndo){const t=setTimeout(()=>setEditUndo(null),7000);return ()=>clearTimeout(t)}},[editUndo]);
   const [undoState, setUndoState] = useState<{ item: MediaItem; index: number } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
 
@@ -3799,6 +3814,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     setLoadedUserId(null);
     setHasSessionDisplayCache(false);
     setPendingStackBackup(null);
+    setEditUndo(null);pendingEdit.current=null;
     setItems([]);
     setFeedbackEntries([]);
     setFriendsList([]);
@@ -4202,6 +4218,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   }
 
   function removeItem(id: string) {
+    setEditUndo(null);
     setItems((prev) => {
       const idx = prev.findIndex((x) => x.id === id);
       if (idx === -1) return prev;
@@ -4272,7 +4289,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       patch={...patch,rewatchCount:Math.max(1,next.rewatchCount||0)};
     const nowIso = new Date().toISOString();
 
-    notify("Updated · "+old.title);
+    if(userId && !progressStep && !undoState)pendingEdit.current={user:userId,id,stamp:nowIso};
+    if(progressStep===1 && old.status!=="completed"){
+      const {cur,total}=getMovieProgressDefaults(withCatalogTotal(old,catalogTotals));
+      if(total && (cur??0)+1===total && (!old.releaseDate || old.releaseDate<=todayYMD()))notify("✓ Completed · "+old.title);
+    }
+    if(!progressStep)notify(next.status==="completed"&&old.status!=="completed"?"✓ Completed · "+old.title:"Updated · "+old.title);
     setItems((prev) =>
       prev.map((x) => {
         if (x.id !== id) return x;
@@ -5698,6 +5720,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
     return { thisYearTop, lastYearTop, year: y };
   }, [statsSource, excludeTypes]);
 
+  const activeFilters=kindFilter.length+Number(!!minScore)+Number(!!maxScore)+Number(!!yearFilter)+Number(favoriteOnly)+Number(tagFilter!=="all");
   const clearStackFilters = useCallback(() => { setMinScore("");setMaxScore("");setYearFilter("");
     setKindFilter([]);
     setQuery("");
@@ -5728,6 +5751,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
       setPendingAuthUser(null);
       setAuthEmail("");
       setUserId(null);
+      setEditUndo(null);pendingEdit.current=null;
       setItems([]);
       setFeedbackEntries([]);
       setPendingStackBackup(null);
@@ -5777,12 +5801,29 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
   const showingVerifiedSessionCache =
     !!userId && hasSessionDisplayCache && !accountDataReady;
 
+  const [warmUser,warm]=useState<string|null>(null);
+  const [reduced,reduce]=useState(false),[haptic,vibrate]=useState(false);
+  function devicePref(key:string,value:boolean){
+    (key==="motion"?reduce:vibrate)(value);
+    try{localStorage.setItem("stack-ui-"+key,String(value))}catch{}
+  }
+  useEffect(()=>{
+    try{reduce(localStorage.getItem("stack-ui-motion")==="true");vibrate(localStorage.getItem("stack-ui-haptic")==="true")}catch{}
+  },[]);
+  useEffect(()=>{
+    if(!userId||!cloudLoaded||loadedUserId!==userId){warm(null);return}
+    if(view==="discover"){warm(userId);return}
+    if(warmUser===userId||(navigator as Navigator & {connection?:{saveData?:boolean}}).connection?.saveData)return;
+    const timer=setTimeout(()=>warm(userId),1200);
+    return ()=>clearTimeout(timer);
+  },[view,userId,loadedUserId,cloudLoaded,warmUser]);
   function navigateTab(event: React.MouseEvent<HTMLDivElement>) {
     if (!userId || !cloudLoaded || loadedUserId !== userId ||
         confirmedUserIdRef.current !== userId || event.defaultPrevented ||
         event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if(haptic && event.target instanceof Element && event.target.closest("button:not(:disabled),.ui-dock a"))navigator.vibrate?.(8);
     const link = event.target instanceof Element
-      ? event.target.closest<HTMLAnchorElement>(".ui-nav a, .ui-status a, .ui-dock a, a.ui-brand") : null;
+      ? event.target.closest<HTMLAnchorElement>(".ui-nav a, .ui-status a, .ui-dock a, a.ui-brand, .pref-menu a") : null;
     if (!link || link.origin !== location.origin || !routes[link.pathname] ||
         link.search || link.hash || link.target || link.hasAttribute("download")) return;
     if (link.pathname !== location.pathname) window.history.pushState(null, "", link.pathname);
@@ -5898,7 +5939,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
   return (
     <>
-      <div onClickCapture={navigateTab}
+      <div data-still={reduced} onClickCapture={navigateTab}
         className={[
           "min-h-screen stack-bg relative overflow-x-hidden",
           settings.compactMode ? "stack-compact" : "",
@@ -5911,7 +5952,31 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           .filter(Boolean)
           .join(" ")}
       >
-        <style>{`.stack-formats button{min-height:44px!important;border:1px solid #64748b!important;color:#e5e7eb!important;background:#111827!important}
+        <style>{`.overview-cards>*{min-width:0;overflow-wrap:anywhere}
+@media(max-width:639px){.overview-cards>*{padding:12px!important}.overview-cards .text-2xl{font-size:20px}}
+.ui-stack [hidden]{display:none!important}
+.ui-stack .library-tools{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}
+.ui-stack .library-tools>*{min-width:0;width:auto;min-height:44px;background:var(--depth);border:1px solid var(--edge);padding:0 12px;border-radius:var(--curve);color:var(--ink)}
+.ui-stack .library-tools button{color:var(--tint)}
+.ui-stack .pref-menu{max-width:760px;margin-inline:auto;border-radius:20px;padding:4px 18px}
+.pref-menu :is(button,a){display:flex;justify-content:space-between;align-items:center;padding:16px 2px;width:100%;text-align:left;border-bottom:1px solid var(--edge)}
+.pref-menu small{display:block;color:var(--quiet);margin-top:4px;font-size:13px}
+.pref-menu :is(button,a):hover{color:var(--tint)}
+.ui-stack .ui-options button{min-height:44px;border-radius:18px}
+.ui-stack .ui-options button[aria-pressed=true]{border-color:var(--tint);background:var(--wash);color:var(--ink);box-shadow:inset 0 0 0 1px var(--tint)}
+@media(max-width:639px){.ui-stack .ui-nav{display:none}.library-tools input{grid-column:1/-1}.ui-stack .library-tools{grid-template-columns:1fr 1fr}.ui-status svg{display:none}.ui-stack .ui-options button{padding-inline:7px}.ui-stack .ui-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1100px){.stack-bg .ui-stack{padding-left:190px;max-width:1620px}.ui-stack .ui-nav{position:fixed;left:14px;top:50%;transform:translateY(-50%);width:154px;flex-direction:column;align-items:stretch;padding:10px;gap:6px;border:1px solid var(--edge);border-radius:20px;background:var(--depth);z-index:35}.ui-stack .ui-nav a{justify-content:flex-start;min-height:46px;padding:0 14px}}
+@keyframes stack-in{from{opacity:.65;scale:.975}to{opacity:1;scale:1}}
+@keyframes stack-count{from{color:var(--tint);scale:1.08}to{scale:1}}
+@keyframes stack-placeholder{50%{opacity:.5}}
+@media(prefers-reduced-motion:no-preference){
+[data-still=false] .stack-dialog[open] .stack-dialog-panel,[data-still=false] .ui-charts,[data-still=false] .ui-fold[open]>:not(summary){animation:stack-in .16s ease-out;transform-origin:var(--origin,center)}
+[data-still=false] .progress-pulse,[data-still=false] .stack-pick{display:inline-block;animation:stack-count .16s ease-out}
+[data-still=false] .ui-stack button:active{scale:.98}
+[data-still=false] .catalog-wait{animation:stack-placeholder 1.3s ease-in-out infinite}
+}
+[data-still=true] *,[data-still=true] *::before,[data-still=true] *::after{animation:none!important;transition:none!important}
+.stack-formats button{min-height:44px!important;border:1px solid #64748b!important;color:#e5e7eb!important;background:#111827!important}
         .stack-formats button[aria-pressed=true]{background:#6ee7b7!important;color:#052e24!important;border-color:#a7f3d0!important;font-weight:700}
         .stack-formats button[aria-pressed=true]::before{content:"✓ ";font-weight:900}
         button:not(:disabled){cursor:pointer;transition:background-color .15s,opacity .15s}button:not(:disabled):active{opacity:.62}button:disabled{opacity:.6}`}</style>
@@ -6192,7 +6257,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </div>
 
                 <div className="ui-account">
-                  <div style={{color:/^(Saved|Loaded)$/.test(saveStatus)?"#6ee7b7":undefined}} role="status">{saveStatus}</div>
+                  <div style={{color:/^(Saved|Loaded)$/.test(saveStatus)?"#6ee7b7":undefined}} role="status">{saveStatus==="Saved"?"✓ Saved":saveStatus}</div>
                   {userId ? (
                     <button
                       type="button"
@@ -6236,11 +6301,10 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                   <details className="rounded-xl border border-neutral-800 bg-neutral-950/40 px-3 py-2">
                     <summary className="cursor-pointer select-none text-xs text-neutral-300">
-                      Filter media types
-                      <span className="text-neutral-500"></span>
+                      Formats · {excludeTypes.size ? (6-excludeTypes.size)+" selected" : "All"}
                     </summary>
 
-                    <div className="text-xs text-neutral-400 mt-3">Toggle types:</div>
+                    <div className="text-xs text-neutral-400 mt-3">Choose formats to include</div>
                     <div className="flex flex-wrap gap-2 mt-2">
                       {(
                         ["movie", "tv", "anime", "manga", "book", "game"] as MediaType[]
@@ -6248,7 +6312,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                         <button
                           key={t}
                           type="button"
-                          onClick={() => toggleExclude(t)}
+                          aria-pressed={!excludeTypes.has(t)} style={{minHeight:44}} onClick={() => toggleExclude(t)}
                           className={`px-3 py-1 rounded-xl border text-xs ${
                             excludeTypes.has(t)
                               ? "bg-red-500/15 border-red-500/20"
@@ -6263,7 +6327,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     </div>
                   </details>
 
-{statsSection==="Overview"&&(              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+{statsSection==="Overview"&&(              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-4 overview-cards">
                 <StatCard
                   title="Total entries"
                   value={statsItems.length.toString()}
@@ -6986,6 +7050,14 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           {/* FRIENDS PAGE */}
           {view === "friends" ? (
             <div className="ui-friends space-y-5 max-w-6xl mx-auto">
+              {!selectedFriendProfile&&<section className="stack-surface rounded-3xl p-5 space-y-2">
+                <h2 className="text-xl font-semibold break-words">{settings.displayName?.trim()||settings.usernameTag||"Your profile"}</h2>
+                {settings.profileBio&&<p className="text-sm break-words">{settings.profileBio}</p>}
+                <div className="ui-options">
+                  <button onClick={()=>{clearStackFilters();setFavoriteOnly(true);window.history.pushState(null,"","/");window.scrollTo(0,0)}}>Favorites</button>
+                  <button onClick={()=>{setSettingsTab("profile");window.history.pushState(null,"","/settings");window.scrollTo(0,0)}}>Edit profile</button>
+                </div>
+              </section>}
 <details onToggle={e=>showLists(e.currentTarget.open)}><summary className="cursor-pointer stack-surface rounded-xl p-3">Shared watchlists</summary>{listsOpen&&userId&&cloudLoaded&&loadedUserId===userId&&<Lists key={userId} user={userId} items={items} shared={true} friends={friendsList.map(f=>({id:f.friend_id,name:friendsNameById.get(f.friend_id)??f.friend?.username??"Friend"}))}/>}</details>
               {selectedFriendProfile ? (
                 <div className="space-y-5">
@@ -8114,91 +8186,13 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           ) : null}
 
           {/* DISCOVER PAGE */}
-          {view === "discover" ? (
-            <div className="space-y-4 max-w-5xl mx-auto">
-<div className="ui-options flex flex-wrap">{["Browse","For you","Series","Releases"].map(n=><button type="button" key={n} aria-pressed={section===n} onClick={()=>{if(n==="For you")rotate(v=>v+1);setSection(n)}}>{n}</button>)}</div>
-{section!=="Series"&&<Discovery key={userId+":"+section} items={items} mode={section} add={addDiscoverItem} round={round}/>}
-{section==="Series"&&<CatalogShelf key={section} items={items} add={addDiscoverItem} upcoming={false}/>}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            </div>
-          ) : null}
+          {(view==="discover" || warmUser===userId && !!userId) && <div hidden={view!=="discover"} className="space-y-4 max-w-5xl mx-auto">
+            <div className="ui-options flex flex-wrap">{["For you","Browse","Series","Releases"].map(n=>
+              <button type="button" key={n} aria-pressed={section===n} onClick={()=>{if(n==="For you"&&section===n)rotate(v=>v+1);setSection(n)}}>{n}</button>)}</div>
+            <div hidden={section!=="For you"}><Discovery key={userId+":picks"} items={items} mode="For you" add={addDiscoverItem} round={round}/></div>
+            {view==="discover"&&section==="Series"&&<CatalogShelf items={items} add={addDiscoverItem} upcoming={false}/>}
+            {view==="discover"&&(section==="Browse"||section==="Releases")&&<Discovery key={userId+":"+section} items={items} mode={section} add={addDiscoverItem} round={round}/>}
+          </div>}
 
           {/* FEEDBACK PAGE */}
           {view === "feedback" ? (
@@ -8333,26 +8327,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           {/* SETTINGS PAGE */}
           {view === "settings" ? (
             <div className="space-y-5 max-w-6xl mx-auto">
-              <div className="relative overflow-hidden rounded-[2rem] bg-[#03060e] border border-white/10 shadow-2xl shadow-black/20">
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-cover bg-center opacity-45"
-                  style={{
-                    backgroundColor: "var(--stack-custom-banner-base, #03060e)",
-                    backgroundImage: bannerImageUrl
-                      ? `url(${JSON.stringify(bannerImageUrl)})`
-                      : "var(--stack-custom-banner-image, none)",
-                  }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-black/65 via-black/35 to-transparent pointer-events-none" />
-                <div className="relative p-5 sm:p-8">
-                  <div className="stack-section-kicker">Control center</div>
-                  <h2 className="text-3xl sm:text-4xl font-semibold tracking-tight text-neutral-50 mt-1">Settings</h2>
-                  <p className="text-sm text-neutral-300/80 mt-2 max-w-2xl">
-                    Personalize
-                  </p>
-                </div>
-              </div>
+              <h2 className="text-2xl font-semibold">Settings</h2>
 
               <div className="stack-installed-refresh rounded-2xl stack-surface border border-white/10 p-3">
                 <button
@@ -8376,34 +8351,19 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                 </button>
               </div>
 
-              <div
-                className="stack-settings-tabs rounded-2xl stack-surface border border-white/10 p-2 overflow-x-auto"
-                style={{ gridTemplateColumns: `repeat(${isAdminUser ? 6 : 5}, minmax(120px, 1fr))` }}
-              >
-                {[
-                  { id: "profile" as const, label: "Profile" },
-                  { id: "appearance" as const, label: "Appearance" },
-                  { id: "privacy" as const, label: "Privacy" },
-                  { id: "behavior" as const, label: "Behavior" },
-                  { id: "import" as const, label: "Import" },
-                  ...(isAdminUser ? [{ id: "admin" as const, label: "Owner" }] : []),
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setSettingsTab(tab.id)}
-                    className={[
-                      "min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm transition whitespace-nowrap",
-                      settingsTab === tab.id
-                        ? "bg-white/15 border-white/25 text-neutral-50 shadow-inner"
-                        : "bg-white/[0.035] border-white/10 text-neutral-400 hover:bg-white/10 hover:text-neutral-200",
-                    ].join(" ")}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
+              {settingsTab==="menu" ? <div className="pref-menu stack-surface">
+                {([
+                  ["profile","Profile & account","Name, bio, banner and sign-in"],
+                  ["appearance","Appearance","Theme, posters, layout and spacing"],
+                  ["behavior","Library defaults","Start page, ratings and tracking"],
+                  ["motion","Sound & motion","Effects and touch feedback"],
+                  ["privacy","Privacy & friends","Shared information and preview"],
+                  ["import","Data & backups","Import, export and restore"],
+                  ["admin","Owner","Member management"]
+                ] as const).map(([id,label,detail])=>id==="admin"&&!isAdminUser?null:
+                  <button key={id} onClick={()=>setSettingsTab(id)}><span>{label}<small>{detail}</small></span><span aria-hidden>›</span></button>)}
+                  <Link href="/feedback">Help & feedback <span>›</span></Link>
+              </div>:<button className="min-h-11 text-sm" onClick={()=>setSettingsTab("menu")}>‹ All settings</button>}
               {settingsTab === "profile" ? (
                 <div className="space-y-4">
                   <Panel title="Profile / personal info">
@@ -8699,6 +8659,14 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                       </div>
                     </div>
 
+                  </div>
+                </Panel>
+              ) : null}
+              {settingsTab==="motion" ? (
+                <Panel title="Sound & motion">
+                  <div className="space-y-3">
+                    <Toggle label="Reduce motion on this device" checked={reduced} onChange={v=>devicePref("motion",v)} />
+                    <Toggle label="Haptics on supported devices" checked={haptic} onChange={v=>devicePref("haptic",v)} />
                     <div className="rounded-2xl bg-neutral-950/72 border border-white/10 p-4 min-h-[152px] space-y-3">
                       <Select
                         label="Default add status"
@@ -8824,80 +8792,28 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
           {/* LIST PAGES */}
           {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" ? (
             <div className={view === "all" && boardView ? "space-y-4" : "space-y-4 max-w-5xl mx-auto"}>
-<details onToggle={e=>showLists(e.currentTarget.open)}><summary className="cursor-pointer stack-surface rounded-xl p-3">Collections</summary>{listsOpen&&userId&&cloudLoaded&&loadedUserId===userId&&<Lists key={userId} user={userId} items={items} shared={false} friends={friendsList.map(f=>({id:f.friend_id,name:friendsNameById.get(f.friend_id)??f.friend?.username??"Friend"}))}/>}</details>
               <div className="ui-filter stack-surface rounded-3xl border border-white/10 p-3 sm:p-4 space-y-3">
                   <div className="ui-library-title"><h2>{navMain.find(n=>n.key===view && view!=="all")?.label??"Library"}</h2><span aria-live="polite">{filtered.length} {filtered.length===1?"title":"titles"}</span></div>
-<details><summary className="cursor-pointer text-sm">Advanced search {minScore||maxScore||yearFilter?"· Active":""}</summary><div className="flex flex-wrap gap-3 mt-3">{[{label:"Minimum rating",v:minScore,set:setMinScore},{label:"Maximum rating",v:maxScore,set:setMaxScore},{label:"Tracked year",v:yearFilter,set:setYearFilter}].map(f=><label key={f.label} className="text-xs">{f.label}<input className="block bg-neutral-900 rounded-lg px-3 py-2 mt-1 w-32" type="number" min={0} max={f.label==="Tracked year"?9999:10} step={f.label==="Tracked year"?1:0.1} value={f.v} onChange={e=>f.set(e.target.value)}/></label>)}</div></details>
-                  {formatButtons}
-                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_220px] gap-3 items-end">
-                <label className="block">
-                  <div className="text-xs text-neutral-400 mb-1">Search</div>
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search title, notes, tags..."
-                    className="w-full h-[42px] rounded-xl bg-neutral-950 border border-neutral-800 px-3 text-base sm:text-sm outline-none focus:border-neutral-500"
-                  />
-                </label>
-
-                <Select
-                  label="Sort"
-                  value={sortMode}
-                  onChange={(v) => setSortMode(v as SortMode)}
-                  options={[
-                    { value: "newest", label: "Newest first" },
-                    { value: "oldest", label: "Oldest first" },
-                    { value: "title", label: "Title (A–Z)" },
-                    { value: "rating_high", label: "Rating (high → low)" },
-                    { value: "rating_low", label: "Rating (low → high)" },
-                    { value: "updated", label: "Last updated" },
-                    { value: "favorites", label: "Favorites first" },
-                  ]}
-                />
-              </div>
-
-              <div className="sm:hidden flex items-center justify-between gap-3 rounded-2xl stack-mobile-readable-surface border border-white/10 px-3 py-3">
-                <button
-                  type="button"
-                  onClick={() => setMobileFiltersOpen(true)}
-                  className="flex-1 text-sm px-3 py-2 rounded-xl bg-white/10 border border-white/10 hover:bg-white/15 text-neutral-100"
-                >
-                  Filters
-                </button>
-                <button
-                  type="button"
-                  onClick={clearStackFilters}
-                  className="text-xs px-3 py-2 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 text-neutral-300"
-                >
-                  Clear
-                </button>
-              </div>
-
-              <div className="hidden sm:flex sm:flex-row sm:items-end sm:justify-between gap-3 rounded-2xl bg-neutral-950/55 border border-white/10 px-3 py-3">
-                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,220px)_auto] gap-3 items-end w-full sm:w-auto">
-                  <Select
-                    label="Tag filter"
-                    value={tagFilter}
-                    onChange={setTagFilter}
-                    options={tagFilterOptions}
-                  />
-                  <Toggle label="Favorites only" checked={favoriteOnly} onChange={setFavoriteOnly} />
+                <div className="library-tools">
+                  <input type="search" aria-label="Search library" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search titles, notes, tags" />
+                  <button type="button" onClick={()=>setMobileFiltersOpen(true)} aria-haspopup="dialog">
+                    Filters{activeFilters ? " · "+activeFilters : ""}
+                  </button>
+                  <select aria-label="Library layout" value={view==="all"&&boardView?"board":libraryStyle}
+                    onChange={e=>{
+                      const style=e.target.value;
+                      setBoardView(style==="board");
+                      if(style!=="board"){
+                        preferPoster(false);
+                        try{localStorage.setItem("style-chosen:"+userId,"yes")}catch{}
+                        updateSettings({libraryStyle:style as StackLibraryStyle});
+                      }
+                    }}>
+                    <option value="poster">Posters</option><option value="classic">List</option>
+                    <option value="detailed">Detailed</option>{view==="all"&&<option value="board">Board</option>}
+                  </select>
                 </div>
-                <button
-                  type="button"
-                  onClick={clearStackFilters}
-                  className="text-xs px-3 py-2 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 text-neutral-300"
-                >
-                  Clear filters
-                </button>
-              </div>
-
-                {view === "all" ? (
-                  <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-3">
-                    <div className="text-xs text-neutral-500">Board view lets you drag cards between statuses.</div>
-                    <Toggle label="Board view" checked={boardView} onChange={setBoardView} />
-                  </div>
-                ) : null}
+                {(activeFilters>0||query)&&<button className="text-sm justify-self-start min-h-11" onClick={clearStackFilters}>Clear filters</button>}
               </div>
 
               {filtered.length === 0 ? (
@@ -9003,7 +8919,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
             </div>
           ) : null}
 
-          <footer className="pt-3 text-xs text-neutral-400" style={{color:/^(Saved|Loaded)$/.test(saveStatus)?"#6ee7b7":undefined}} aria-label="Save status">{saveStatus}</footer>
+          <footer className="pt-3 text-xs text-neutral-400" style={{color:/^(Saved|Loaded)$/.test(saveStatus)?"#6ee7b7":undefined}} aria-label="Save status">{saveStatus==="Saved"?"✓ Saved":saveStatus}</footer>
         </div>
 
         {view !== "stats" && view !== "add" && view !== "friends" && view !== "feed" && view !== "discover" && view !== "feedback" && view !== "settings" && mobileFiltersOpen ? (
@@ -9012,7 +8928,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
               <div className="shrink-0 flex items-center justify-between gap-3 p-4 border-b border-white/10">
                 <div>
                   <div className="text-base font-semibold text-neutral-100">Filters</div>
-                  <div className="text-xs text-neutral-500">Search, sort, tags, favorites, and view.</div>
+                  <div className="text-xs text-neutral-500">{filtered.length} matching titles</div>
                 </div>
                 <button type="button" onClick={() => setMobileFiltersOpen(false)} className="text-xs px-3 py-2 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10">
                   Close
@@ -9020,16 +8936,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
               </div>
 
               <div className="stack-dialog-body space-y-3 p-4">{formatButtons}
-                <label className="block">
-                  <div className="text-xs text-neutral-400 mb-1">Search</div>
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search title, notes, tags..."
-                    className="w-full h-[42px] rounded-xl bg-neutral-950 border border-neutral-800 px-3 text-base outline-none focus:border-neutral-500"
-                  />
-                </label>
-
+<div className="flex flex-wrap gap-3 mt-3">{[{label:"Minimum rating",v:minScore,set:setMinScore},{label:"Maximum rating",v:maxScore,set:setMaxScore},{label:"Tracked year",v:yearFilter,set:setYearFilter}].map(f=><label key={f.label} className="text-xs">{f.label}<input className="block bg-neutral-900 rounded-lg px-3 py-2 mt-1 w-32" type="number" min={0} max={f.label==="Tracked year"?9999:10} step={f.label==="Tracked year"?1:0.1} value={f.v} onChange={e=>f.set(e.target.value)}/></label>)}</div>
                 <Select
                   label="Sort"
                   value={sortMode}
@@ -9047,7 +8954,6 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
                 <Select label="Tag filter" value={tagFilter} onChange={setTagFilter} options={tagFilterOptions} />
                 <Toggle label="Favorites only" checked={favoriteOnly} onChange={setFavoriteOnly} />
-                {view === "all" ? <Toggle label="Board view" checked={boardView} onChange={setBoardView} /> : null}
 
               </div>
                 <div className="stack-dialog-actions grid grid-cols-2 gap-2 p-4 border-t border-white/10">
@@ -9055,7 +8961,7 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
                     Clear filters
                   </button>
                   <button type="button" onClick={() => setMobileFiltersOpen(false)} className="text-sm px-3 py-2 rounded-xl stack-good hover:opacity-95">
-                    Apply
+                    Apply · {filtered.length}
                   </button>
                 </div>
             </div>
@@ -9064,6 +8970,12 @@ export default function StackApp({ view: initialView = "all" }: { view?: StackVi
 
           <StackNavigation mobile main={navMain} actions={navActions} view={view} counts={libraryCounts}/>
 
+        {editUndo && userId===editUndo.user && cloudLoaded && loadedUserId===userId && !undoState &&
+         items.includes(editUndo.after)&&
+          <button className="fixed z-50 bottom-24 left-1/2 -translate-x-1/2 bg-neutral-950 border border-white/20 rounded-2xl px-5 py-3" onClick={()=>{
+            setItems(prev=>prev.map(i=>i===editUndo.after?editUndo.before:i));
+            setEditUndo(null);notify("");
+          }}>Undo edit</button>}
         {undoState ? (
           <div className="fixed bottom-24 sm:bottom-4 left-1/2 -translate-x-1/2 z-50">
             <div className="flex items-center gap-3 rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl px-4 py-3">
@@ -9687,7 +9599,7 @@ export function MALRow({
                     −
                   </button>
 
-                  <div className="text-center text-sm text-neutral-200 tabular-nums whitespace-nowrap">{progressText}</div>
+                  <div className="text-center text-sm text-neutral-200 tabular-nums whitespace-nowrap"><span className="progress-pulse" key={progressText}>{progressText}</span></div>
 
                   <button
                     type="button"
@@ -10058,7 +9970,7 @@ export function MALRow({
                     −
                   </button>
 
-                  <div className="min-w-0 px-2 text-sm text-neutral-200 tabular-nums whitespace-nowrap">{progressText}</div>
+                  <div className="min-w-0 px-2 text-sm text-neutral-200 tabular-nums whitespace-nowrap"><span className="progress-pulse" key={progressText}>{progressText}</span></div>
 
                   <button
                     type="button"

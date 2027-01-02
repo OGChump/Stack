@@ -113,6 +113,11 @@ export default function StackDialog({
     };
 
     syncViewport();
+    const trigger=document.activeElement?.closest(".stack-poster-card, .library-tools button");
+    if(trigger){
+      const box=trigger.getBoundingClientRect();
+      dialog.style.setProperty("--origin", (box.left+box.width/2)+"px "+(box.top+box.height/2)+"px");
+    }
     dialog.showModal();
     settleViewport();
     viewport?.addEventListener("resize", syncViewport);

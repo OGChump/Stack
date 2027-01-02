@@ -51,7 +51,7 @@ type Book = {
 const key = (r: Result) => r.type + (r.bookKey || r.id || titleKey(r));
 const control =
   "bg-neutral-900 border border-white/15 rounded-xl px-3 py-2 w-full text-base min-h-11";
-export default function Discovery({
+function Discovery({
   items,
   add,
   mode,
@@ -85,6 +85,7 @@ export default function Discovery({
   const catalogPage = useRef(1);
   const cache = useRef(new Map<string, Result[]>());
   const pool = useRef<Result[]>([]);
+  const rankedPool=useRef<{items:MediaItem[];rows:Result[]}|null>(null);
   const [available, setAvailable] = useState<Result[]>([]);
   const history = useRef(new Set<string>());
   const [extras, extra] = useState<Result[]>([]);
@@ -196,13 +197,33 @@ export default function Discovery({
   const latest = useRef(items);
   useEffect(() => {
     latest.current = items;
-  }, [items]);
+    if(!picks || !pool.current.length)return;
+    if (!Array.from(cache.current.values()).some(cards=>cards.some(r=>lookup(r)))) return;
+    const timer=setTimeout(()=>{
+    const ranked=rank(pool.current,items);
+    rankedPool.current={items,rows:ranked};
+    const focus=items.find(i=>i.id===similar);
+    const candidates=focus ? rank(pool.current,items,focus) : ranked;
+    const seen=new Set([...history.current,...usedExtra.current]);
+    const replacements=nextEight(candidates.filter(r=>kind==="all"||r.type===kind),seen,kind==="all");
+    for(const [id,cards] of cache.current){
+      const kept=cards.filter(r=>!lookup(r));
+      if(kept.length===cards.length)continue;
+      const batch=kept.concat(replacements.splice(0,cards.length-kept.length));
+      batch.forEach(r=>history.current.add(titleKey(r)));
+      cache.current.set(id,batch);
+      if(id===String(page))show(batch);
+    }
+    },180);
+    return ()=>clearTimeout(timer);
+  }, [items, picks, kind, similar, page, lookup]);
   useEffect(() => {
     history.current.clear();
     cache.current.clear();
     catalogPage.current = 1;
     extraPage.current = 2;
     pool.current = [];
+    rankedPool.current=null;
     usedExtra.current.clear();
     setAvailable([]);
     turn(1);
@@ -212,14 +233,17 @@ export default function Discovery({
     tell("");
     const cached = cache.current.get(String(page));
     if (cached) {
-      show(cached);
+      show(picks ? cached.filter(r=>!lookup(r)) : cached);
       message("");
       loading(false);
       return;
     }
     function take(list: MediaItem[], focus?: MediaItem, ranked?: Result[]) {
       if (!pool.current.length) return false;
-      const chosen = pool.current.filter(
+      if(!ranked && !focus && kind==="all" && rankedPool.current?.items===list){
+        ranked=rankedPool.current.rows.filter(r=>!usedExtra.current.has(titleKey(r)));
+      }
+      const chosen = ranked ? [] : pool.current.filter(
         (r) =>
           (kind === "all" || r.type === kind) &&
           !usedExtra.current.has(titleKey(r)),
@@ -247,7 +271,7 @@ export default function Discovery({
     const controller = new AbortController();
     const signal = controller.signal;
     async function run() {
-      const list = latest.current,
+      let list = latest.current,
         focus = list.find((i) => i.id === similar);
       const today = day(0);
       const requestPage = picks ? catalogPage.current : page;
@@ -453,6 +477,8 @@ export default function Discovery({
         return cards;
       }));
       if (signal.aborted) return;
+      list=latest.current;
+      focus=list.find(i=>i.id===similar);
       const failed = selected.filter(
         (_, n) => dataSets[n].status === "rejected",
       );
@@ -486,6 +512,7 @@ export default function Discovery({
         catalogPage.current = Math.min(500, requestPage + 1);
         pool.current = [...combined.values()];
         const ranked = rank(pool.current, list);
+        rankedPool.current={items:list,rows:ranked};
         setAvailable(ranked);
         const reuse = !focus && kind === "all" && !usedExtra.current.size ? ranked : undefined;
         if (take(list, focus, reuse)) return;
@@ -715,7 +742,10 @@ export default function Discovery({
       <div role="status" className="text-xs text-neutral-400">
         {status}
       </div>
-      {grid(rows)}
+      {busy&&!rows.length&&<div className="catalog-wait grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4" aria-hidden="true">
+        {Array.from({length:8},(_,i)=><div key={i} className="aspect-[2/3] rounded-xl bg-white/10"/>)}
+      </div>}
+      {grid(picks ? rows.filter(r=>!lookup(r)) : rows)}
       <div className="flex justify-center items-center gap-4">
         <button
           disabled={busy || page === 1}
@@ -768,9 +798,11 @@ export default function Discovery({
             </button>
           </div>
           <div role="status">{hint || (extras.length ? caption : "")}</div>
-          {grid(extras)}
+          <div key={extras.map(key).join(",")} className={extras.length?"stack-pick w-full":""}>{grid(extras)}</div>
         </div>
       )}
     </section>
   );
 }
+
+export default React.memo(Discovery);

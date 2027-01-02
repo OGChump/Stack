@@ -18,17 +18,25 @@ function Icon({name}:{name:string}) {
 }
 export function StackNavigation({view,main,actions,counts,mobile=false}:{view:string;main:Entry[];actions:Entry[];counts:Record<string,number>;mobile?:boolean}) {
   const library=main.some(n=>n.key===view);
+  const social=["friends","feed","settings","feedback"].includes(view);
   const pages=[{key:"all",label:"Library",href:"/"},...actions];
-  const draw=(n:Entry)=><Link key={n.key} href={n.href} data-page={n.key} aria-current={(n.key==="all"?library:view===n.key)?"page":undefined}>
+  const draw=(n:Entry)=><Link key={n.key} href={n.href} data-page={n.key} aria-current={(n.key==="all"?library:n.label==="Profile"?social:view===n.key)?"page":undefined}>
     <Icon name={n.key}/><span>{n.label}</span>
   </Link>;
+  const primary=["all","discover","add","stats","friends"].map(k=>{
+    const n=pages.find(p=>p.key===k)!;
+    return draw(k==="friends"?{...n,label:"Profile"}:n);
+  });
   if(mobile) return <nav className="ui-dock" aria-label="Mobile Stack navigation">
-    {["all","discover","add","friends","stats"].map(k=>draw(pages.find(n=>n.key===k)!))}
+    {primary}
   </nav>;
   return <>
     <nav className="ui-nav" aria-label="Stack navigation">
-      {["all","discover","stats","friends","feed","feedback","settings","add"].map(k=>draw(pages.find(n=>n.key===k)!))}
+      {primary}
     </nav>
+    {social && <nav className="ui-status" aria-label="Profile pages">
+      {["friends","feed","settings","feedback"].map(k=>draw(pages.find(n=>n.key===k)!))}
+    </nav>}
     {library && <nav className="ui-status" aria-label="Library status">
       {main.map(n=><Link key={n.key} href={n.href} aria-current={view===n.key?"page":undefined}>{n.label} <span>{counts[n.key]??0}</span></Link>)}
     </nav>}

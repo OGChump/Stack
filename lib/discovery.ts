@@ -67,13 +67,11 @@ export function rank(rows: Result[], items: MediaItem[], focus?: MediaItem) {
     ),
   ];
   for (const i of focus ? [focus] : items) {
-    for (const key of keys(i))
-      scores.set(key, (scores.get(key) || 0) + (focus ? 1 : weight(i)));
+    const signal = focus ? 1 : weight(i);
+    for (const key of keys(i)) scores.set(key, (scores.get(key) || 0) + signal);
   }
-  const value = (key: string) => {
-    const n = scores.get(key) || 0;
-    return Math.sign(n) * Math.log1p(Math.abs(n));
-  };
+  for (const [key,n] of scores) scores.set(key, Math.sign(n)*Math.log1p(Math.abs(n)));
+  const value = (key:string) => scores.get(key) ?? 0;
   return rows
     .filter((r) => !lookup(r))
     .map((r, n) => {
@@ -81,8 +79,10 @@ export function rank(rows: Result[], items: MediaItem[], focus?: MediaItem) {
       const common = tags
         .filter((t) => value(t) > 0)
         .sort((a, b) => value(b) - value(a));
+      // Dampen the advantage of providers that include many more tags.
+      const matched = tags.filter(t => scores.has(t));
       const score =
-        tags.reduce((sum, t) => sum + value(t), 0) +
+        matched.reduce((sum,t)=>sum+value(t),0) / Math.sqrt(Math.max(1,matched.length)) +
         value(type) * 0.5 +
         (r.reason ? 4 : 0) +
         1 / (n + 1);
